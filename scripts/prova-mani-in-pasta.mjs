@@ -566,7 +566,19 @@ try {
     g.mani.finta(1, null);
     P.pizzico(0, qui, 1);
     P.passi(20);
-    const tornata = { mano: p.pala.mano, carico: p.pala.carico === l, mossa: Math.hypot(p.pala.x - era.x, p.pala.z - era.z), zRif: Math.abs(p.pala.zRif - era.zRif), dx: Math.abs(p.pala.dx) };
+    const tornata = { mano: p.pala.mano, carico: p.pala.carico === l, mossa: Math.hypot(p.pala.x - era.x, p.pala.z - era.z), zRif: Math.abs(p.pala.zRif - era.zRif) };
+    // e un palmo più indietro lungo il manico: la prende lo stesso, e la pizza non parte
+    const piu = [qui[0] - p.pala.x, 0, qui[2] - p.pala.z];
+    const quanto = Math.hypot(piu[0], piu[2]) || 1;
+    const dietro = [qui[0] + (piu[0] / quanto) * 0.12, qui[1], qui[2] + (piu[2] / quanto) * 0.12];
+    g.mani.finta(0, null);
+    P.pizzico(1, dietro, 1);
+    P.passi(24);
+    const lungo = { mano: p.pala.mano, carico: p.pala.carico === l, stato: l.stato, mossa: Math.hypot(p.pala.x - era.x, p.pala.z - era.z) };
+    g.mani.finta(1, null);
+    P.pizzico(0, qui, 1);
+    P.passi(45);
+    const infine = { mano: p.pala.mano, carico: p.pala.carico === l, zRif: Math.abs(p.pala.zRif - era.zRif), presa: p.pala.presa };
     P.peggio.tappa = 'la seconda: dal banco alla bocca';
     P.vai(0, P.manoA(-0.86), 1, 1.0);
     // sopra il posto di destra c'è già la Margherita: il piatto la scavalca, e lì non la lascia
@@ -588,14 +600,15 @@ try {
     g.testa.beccheggio = -0.16; // si guarda nel forno
     P.passi(2);
     const forno = p.forno.map((x) => x && { id: x.ricetta.id, x: x.pizza.gruppo.position.x, z: x.pizza.gruppo.position.z });
-    return { vuota, pronta, caricata, inCarico, ferma, passata, tornata, sopra, rifiutata, forno, alza, distanti: forno[0] && forno[1] ? Math.hypot(forno[0].x - forno[1].x, forno[0].z - forno[1].z) : 0, peggio: { ...P.peggio } };
+    return { vuota, pronta, caricata, inCarico, ferma, passata, tornata, lungo, infine, sopra, rifiutata, forno, alza, distanti: forno[0] && forno[1] ? Math.hypot(forno[0].x - forno[1].x, forno[0].z - forno[1].z) : 0, peggio: { ...P.peggio } };
   });
   controlla('la pala si prende anche vuota, mentre la seconda non è pronta', due.vuota);
   controlla('appena la seconda è pronta, la pala in mano la carica', due.pronta === 'inforna' && due.caricata, `${due.pronta}, caricata ${due.caricata}`);
   controlla('mentre il piatto le va sotto, la comanda dopo aspetta', due.inCarico.presa < 1 && due.inCarico.avanti < -0.74 && due.inCarico.banco === null && due.inCarico.inAttesa >= 1, JSON.stringify(due.inCarico));
   controlla('persa la mano, la pala resta dov’è con la pizza sopra (l’altra è aperta)', due.ferma.mano === 0 && due.ferma.carico && due.ferma.stato === 'pala' && due.ferma.mossa < 0.005, JSON.stringify(due.ferma));
   controlla('se l’altra stringe sul manico la pala passa a lei, senza saltare', due.passata.mano === 1 && due.passata.carico && due.passata.mossa < 0.01, JSON.stringify(due.passata));
-  controlla('e torna alla prima, con la stessa corsa', due.tornata.mano === 0 && due.tornata.carico && due.tornata.mossa < 0.01 && due.tornata.zRif < 0.002 && due.tornata.dx < 0.002, JSON.stringify(due.tornata));
+  controlla('e torna alla prima, con la stessa corsa', due.tornata.mano === 0 && due.tornata.carico && due.tornata.mossa < 0.01 && due.tornata.zRif < 0.002, JSON.stringify(due.tornata));
+  controlla('presa un palmo più indietro lungo il manico, la pizza resta dov’è', due.lungo.mano === 1 && due.lungo.carico && due.lungo.stato === 'pala' && due.lungo.mossa < 0.03 && due.infine.mano === 0 && due.infine.carico && due.infine.zRif < 0.002 && due.infine.presa >= 1, `${JSON.stringify(due.lungo)} ${JSON.stringify(due.infine)}`);
   controlla('sopra il posto occupato il piatto scavalca la pizza', due.sopra > 0.06, `${(due.sopra * 100).toFixed(1)} cm più su`);
   controlla('e lì non la lascia: lo dice la lavagna', due.rifiutata.stato === 'pala' && due.rifiutata.nota === due.rifiutata.attesa, `${due.rifiutata.stato}, «${due.rifiutata.nota}»`);
   controlla('due pizze nel forno, una per parte', !!due.forno[0] && !!due.forno[1] && due.forno[0].id === 'margherita' && due.forno[1].id === 'prosciutto' && due.forno[0].x > 0.2 && due.forno[1].x < -0.2, JSON.stringify(due.forno));

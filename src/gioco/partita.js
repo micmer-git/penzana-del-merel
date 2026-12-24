@@ -209,7 +209,7 @@ export class Partita {
 
   _palaFerma() {
     return {
-      mano: -1, carico: null, corsa: null, lasciata: null, daMano: false, torna: false, dx: 0,
+      mano: -1, carico: null, corsa: null, lasciata: null, daMano: false, torna: false,
       x: 0, z: CENTRO.z, giro: 0, avanti: CENTRO.z, alza: 0, presa: 0, raccoglie: false,
       hx: 0, hy: BANCO_Y + 0.2, hz: -0.3, zRif: -0.3, aperta: 0, persa: 0,
       scarto: { lato: 0, avanti: 0 }, da: { p: new THREE.Vector3(), q: new THREE.Quaternion() },
@@ -1028,7 +1028,7 @@ export class Partita {
       if (i < 0) return;
       const mano = mani[i];
       Object.assign(P, {
-        mano: i, zRif: riferimentoPala(mano.pizzico.z), presa: 0, aperta: 0, persa: 0, alza: 0, lasciata: null, dx: 0,
+        mano: i, zRif: riferimentoPala(mano.pizzico.z), presa: 0, aperta: 0, persa: 0, alza: 0, lasciata: null,
         hx: mano.pizzico.x, hy: mano.pizzico.y, hz: mano.pizzico.z, carico: null, corsa: null, raccoglie: false,
       });
       P.da.p.copy(pala.position);
@@ -1047,21 +1047,30 @@ export class Partita {
       // (succede anche quando la fotocamera scambia una mano per l'altra)
       const altra = mani[1 - P.mano];
       P.persa += dt;
-      // «sul manico»: a una spanna da dove lo teneva la mano di prima
-      const sulManico = Math.hypot(altra.pizzico.x - P.dx - P.hx, altra.pizzico.y - P.hy, altra.pizzico.z - P.hz) < 0.16;
+      // «sul manico»: a una spanna dalla retta che va dal piatto a dove lo teneva la mano di prima
+      _v.set(P.hx - P.x, P.hy - (FORNO.pianoY + PUNTA_SU + P.alza), P.hz - P.z).normalize();
+      _w.set(altra.pizzico.x - P.x, altra.pizzico.y - (FORNO.pianoY + PUNTA_SU + P.alza), altra.pizzico.z - P.z);
+      const lungoIlManico = _w.dot(_v);
+      const sulManico = lungoIlManico > 0.08 && lungoIlManico < 1.3 && _w.addScaledVector(_v, -lungoIlManico).length() < 0.14;
       if (altra.visibile && altra.pizzicoAttivo && sulManico && P.persa > 0.3 && !this.inMano[1 - P.mano] && this.manoMestolo !== 1 - P.mano) {
-        // la prende dov'è: il piatto non salta, riparte da lì
+        // la prende dov'è: la corsa riparte da lì, e il piatto scivola dolce dove lo vuole la mano nuova
         P.zRif += altra.pizzico.z - P.hz;
+        P.hx = altra.pizzico.x;
+        P.hy = altra.pizzico.y;
         P.hz = altra.pizzico.z;
-        P.dx = altra.pizzico.x - P.hx;
+        P.presa = 0;
+        P.raccoglie = false;
+        P.da.p.copy(pala.position);
+        P.da.q.copy(pala.quaternion);
         mani[P.mano].presa = null;
         P.mano = 1 - P.mano;
         mano = altra;
+        P.persa = 0;
       }
     } else P.persa = 0;
     if (mano.visibile) {
       const k = Math.min(1, dt * 9);
-      P.hx += (mano.pizzico.x - P.dx - P.hx) * k;
+      P.hx += (mano.pizzico.x - P.hx) * k;
       P.hy += (mano.pizzico.y - P.hy) * k;
       P.hz += (mano.pizzico.z - P.hz) * k;
     }
