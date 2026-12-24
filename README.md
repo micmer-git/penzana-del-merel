@@ -139,6 +139,7 @@ oppure sullo schermo, col dito o col mouse.
 src/components/ManiInPasta.astro   # la pagina (IT/EN) e il palco a tutto schermo
 src/gioco/
   logica.js          # le regole e i voti, senza grafica     -> test/logica.test.mjs
+  fisica.js          # i pezzi che cadono, rotolano, si impilano -> test/fisica.test.mjs
   mani-geometria.js  # dalla fotocamera alla mano 3D         -> test/mani-geometria.test.mjs
   mani-ossa.js       # dalle 21 giunture alla mano con pelle -> test/mani-ossa.test.mjs
   mani.js            # MediaPipe, mouse, mano finta per le prove; le maniche
@@ -146,9 +147,11 @@ src/gioco/
   visore.js          # due occhi, lenti, bagliore, tono filmico, la scala della qualità
   materiali.js       # il magazzino: superfici, oggetti, luce d'ambiente, mani
   scena.js fuoco.js  # forno, banco, attrezzi; fiamme, brace, scintille e la loro luce
-  pizza.js pezzi.js  # la pizza (cruda, col pomodoro, cotta) e i condimenti
+  pizza.js           # la pizza: l'impasto che si stende, il pomodoro che cola, la cotta
+  ingredienti.js     # i tredici condimenti: forme, varianti, cottura
+  trame-ingredienti.js # le loro tele (colore, rilievo, ruvido)
   trame.js           # le tele disegnate a macchina: impasto, pomodoro, farina, brace
-  partita.js         # i cinque passi
+  partita.js         # i cinque passi, le comande una dopo l'altra
   avvio.js pagina.js # il ciclo di gioco; i permessi e i tasti della pagina
 scripts/
   materiali-mani.mjs # scarica e prepara superfici, oggetti, luce e mani
@@ -160,11 +163,24 @@ public/mani-in-pasta/
   forno.jpg                      # la copertina, fotografata dal gioco
 ```
 
-- `npm test` — le regole (stesa, pomodoro, condimenti, cottura, pala) e i conti delle mani.
+- `npm test` — le regole (stesa, pomodoro, condimenti, cottura sui due lati, pala), la fisica
+  dei pezzi e i conti delle mani.
 - `npm run build && node scripts/prova-mani-in-pasta.mjs --foto <cartella>` — gioca una pizza
-  intera in un Chrome senza finestra e fotografa ogni passo e il visore.
+  intera in un Chrome senza finestra e fotografa ogni passo e il visore (`--vicino` aggiunge
+  le stesse scene da vicino, per giudicare la resa). Controlla anche che **niente passi
+  attraverso niente**: i pezzi non scendono sotto il banco né dentro l'impasto, la mano si
+  ferma sopra la pizza, e gli oggetti sul banco non si toccano (le impronte dichiarate in
+  `scena.js` sono confrontate con gli ingombri veri).
   `--fotocamera mani.y4m` prova anche il riconoscimento vero su un video;
   `--copertina public/mani-in-pasta/forno.jpg` rifà la copertina.
+- **Dieci pizze, tutte del menù** (`RICETTE` in `logica.js`, coi nomi presi da `src/data/menu.js`):
+  il campanello a fine pizza chiama la comanda dopo. Il pomodoro è un liquido vero (si versa,
+  cola, si ferma contro il cornicione, si allarga col dorso del mestolo), i condimenti cadono
+  e si accavallano, il forno cuoce prima il lato del fuoco e la pizza va girata.
+- **I condimenti sono modellati dal codice**, non scansionati (`ingredienti.js`: quindici tipi, tre o
+  quattro varianti l'uno, 150-350 triangoli, con la forma e il colore che cambiano cuocendo): di
+  mozzarella strappata, fette di salame o foglie di basilico scansionate con licenza libera non
+  ce n'erano. È il punto dove la resa è più lontana dal vero; i più deboli sono tonno e carciofi.
 - **Niente è disegnato a mano dove poteva essere fotografato.** Muri, cotto, marmo, legno e
   stoffa sono materiali fotografati (colore, rilievo, ruvido); pentola, ciotole, cucchiaio,
   tagliere, lampada, bottiglie sono oggetti scansionati; la luce d'ambiente è la fotografia a

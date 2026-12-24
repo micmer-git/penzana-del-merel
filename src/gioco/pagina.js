@@ -89,9 +89,9 @@ export function preparaPagina(radice) {
     const coda = cartello.querySelector('[data-cartello-coda]');
     if (c.voti) {
       titolo.textContent = `${T.fasce[c.voti.fascia]} · ${c.voti.totale}`;
-      riga.textContent = ['stesa', 'sugo', 'condimento', 'cottura'].map((k) => `${T.voti[k]} ${c.voti[k]}`).join(' · ');
+      riga.textContent = ['stesa', 'sugo', 'condimento', 'cottura'].filter((k) => c.voti[k] != null).map((k) => `${T.voti[k]} ${c.voti[k]}`).join(' · ');
       barra.hidden = true;
-      coda.textContent = T.ancora;
+      coda.textContent = T.ancora.replace('{pizza}', c.voti.prossima || '');
       return;
     }
     titolo.textContent = c.titolo;

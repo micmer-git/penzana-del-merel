@@ -43,6 +43,17 @@ export class Suoni {
       frigge.connect(alto).connect(this.volumeFrigge).connect(this.uscita);
       frigge.start();
 
+      // il pomodoro che cola dal mestolo: un fruscio basso e bagnato, muto finché non si versa
+      const cola = this._sorgente();
+      const bagnato = ctx.createBiquadFilter();
+      bagnato.type = 'bandpass';
+      bagnato.frequency.value = 520;
+      bagnato.Q.value = 0.7;
+      this.volumeCola = ctx.createGain();
+      this.volumeCola.gain.value = 0;
+      cola.connect(bagnato).connect(this.volumeCola).connect(this.uscita);
+      cola.start();
+
       this.acceso = true;
       this._prossimoScoppio = ctx.currentTime + 0.5;
     } catch {
@@ -91,6 +102,25 @@ export class Suoni {
 
   impasto() {
     this._schiocco(140, 0.12, 0.25);
+  }
+
+  /** Un pezzo che cade: più forte se cade da alto, sordo e molle se finisce nel pomodoro. */
+  tonfo(forza = 0.5, bagnato = false) {
+    const f = Math.min(1, Math.max(0.08, forza));
+    if (bagnato) this._schiocco(170, 0.1, 0.34 * f);
+    else this._schiocco(300 + 380 * f, 0.05, 0.3 * f);
+  }
+
+  /** Il mestolo che entra nella pentola. */
+  tuffo() {
+    this._schiocco(210, 0.16, 0.42);
+    this._schiocco(520, 0.1, 0.16, 0.05);
+  }
+
+  /** Quanto pomodoro sta colando adesso (0 = niente). */
+  cola(quanto) {
+    if (!this.acceso) return;
+    this.volumeCola.gain.setTargetAtTime(0.09 * Math.min(1, Math.max(0, quanto)), this.ctx.currentTime, 0.06);
   }
 
   sfrigolio(quanto) {

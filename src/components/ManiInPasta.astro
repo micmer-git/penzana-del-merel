@@ -13,7 +13,7 @@ interface Props {
 const { lang } = Astro.props;
 const it = lang === 'it';
 
-// le due pizze del gioco, con nome e ingredienti presi dal menù vero
+// le pizze del gioco, con nome e ingredienti presi dal menù vero
 const pizze = Object.keys(RICETTE).map((id) => {
   const voce = ALL_ITEMS.find((v) => v.id === id);
   return {
@@ -29,18 +29,18 @@ const P = it
       occhiello: 'Gioco',
       titolo: 'Mani in pasta',
       sotto: 'Una pizza fatta con le tue mani, davanti al forno della Penzana.',
-      scegli: 'Quale pizza',
+      scegli: 'La prima comanda',
       diCasa: 'la pizza di casa',
       visore: 'Entra col visore',
       schermo: 'Gioca sullo schermo',
       meglio: 'Il tuo meglio',
       passiTitolo: 'I cinque passi',
       passi: [
-        ['Stendi', 'Premi la pallina e allargala girandoci intorno, fino a 33 cm.'],
-        ['Pomodoro', 'Pizzica il mestolo e passalo sul disco. Il cornicione resta pulito.'],
-        ['Condisci', 'Pizzica dalla ciotola e lascia sulla pizza, un pezzo per volta.'],
+        ['Stendi', 'Premi la pallina dal centro in fuori, girandole intorno, fino a 33 cm. L’orlo non si schiaccia: lì resta l’aria del cornicione.'],
+        ['Pomodoro', 'Pizzica il mestolo, abbassalo al centro per versare e allarga a spirale col dorso. Un mestolo basta per una pizza; se manca, si ripesca in pentola.'],
+        ['Condisci', 'Pizzica un pezzo dalla ciotola e lascialo sopra la pizza. Cade dove lo lasci: fuori dall’impasto non conta.'],
         ['Inforna', 'Pizzica la pala, spingila in fondo al forno e tirala indietro.'],
-        ['Sforna', 'Quando il cornicione è dorato, riprendila con la pala.'],
+        ['Gira e sforna', 'Il fuoco sta a sinistra e cuoce prima quel lato: a metà riprendila, e la pala la rimette girata. Poi fuori, e il campanello chiama la prossima comanda.'],
       ],
       serveTitolo: 'Cosa serve',
       serve: [
@@ -60,18 +60,18 @@ const P = it
       occhiello: 'Game',
       titolo: 'Hands in the dough',
       sotto: 'A pizza made with your own hands, in front of the Penzana oven.',
-      scegli: 'Which pizza',
+      scegli: 'The first order',
       diCasa: 'the house pizza',
       visore: 'Enter with a headset',
       schermo: 'Play on screen',
       meglio: 'Your best',
       passiTitolo: 'The five steps',
       passi: [
-        ['Stretch', 'Press the dough ball and widen it, working all around, up to 33 cm.'],
-        ['Tomato', 'Pinch the ladle and sweep it over the disc. Keep the crust clean.'],
-        ['Top it', 'Pinch from the bowl and let go over the pizza, one piece at a time.'],
+        ['Stretch', 'Press the dough ball from the centre outwards, working all around, up to 33 cm. Leave the rim alone: that is where the air for the crust stays.'],
+        ['Tomato', 'Pinch the ladle, lower it over the centre to pour, then spread in a spiral with its back. One ladle does one pizza; if you run short, dip it in the pot again.'],
+        ['Top it', 'Pinch a piece from the bowl and let go above the pizza. It falls where you drop it: off the dough it does not count.'],
         ['Into the oven', 'Pinch the peel, push it all the way in and pull it back.'],
-        ['Out', 'When the crust is golden, take it out with the peel.'],
+        ['Turn and take out', 'The fire is on the left and cooks that side first: halfway through pick it up, and the peel puts it back turned. Then out, and the bell calls the next order.'],
       ],
       serveTitolo: 'What you need',
       serve: [
@@ -111,13 +111,15 @@ const testi = {
 
       <fieldset class="mip-pizze">
         <legend>{P.scegli}</legend>
-        {pizze.map((p, i) => (
-          <label class="mip-pizza">
-            <input type="radio" name="mip-ricetta" value={p.id} checked={i === 0} />
-            <span class="mip-pizza-nome">{p.nome}{p.diCasa && <em> · {P.diCasa}</em>}</span>
-            <span class="mip-pizza-cosa">{p.ingredienti}</span>
-          </label>
-        ))}
+        <div class="mip-pizze-riga">
+          {pizze.map((p, i) => (
+            <label class="mip-pizza">
+              <input type="radio" name="mip-ricetta" value={p.id} checked={i === 0} />
+              <span class="mip-pizza-nome">{p.nome}{p.diCasa && <em> · {P.diCasa}</em>}</span>
+              <span class="mip-pizza-cosa">{p.ingredienti}</span>
+            </label>
+          ))}
+        </div>
       </fieldset>
 
       <div class="mip-tasti">
@@ -206,14 +208,19 @@ const testi = {
   .mip-testa h1 { color: #fff; margin-bottom: 0.75rem; text-wrap: balance; }
   .mip-sotto { font-size: 1.1rem; max-width: 34rem; color: rgba(255, 243, 223, 0.86); margin-bottom: 2rem; text-wrap: pretty; }
 
-  .mip-pizze { border: 0; display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1.75rem; }
+  .mip-pizze { border: 0; min-width: 0; margin-bottom: 1.75rem; }
+  /* dieci pizze: una riga sola che si scorre, non un muro di schede */
+  .mip-pizze-riga {
+    display: flex; gap: 0.75rem; overflow-x: auto; scroll-snap-type: x proximity;
+    padding: 3px 3px 0.75rem; margin-inline: -3px; scrollbar-width: thin; scrollbar-color: rgba(255, 243, 223, 0.4) transparent;
+  }
   .mip-pizze legend {
     font-size: 0.72rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
     color: rgba(255, 243, 223, 0.6); margin-bottom: 0.6rem; padding: 0;
   }
   .mip-pizza {
     position: relative; display: grid; gap: 0.15rem; cursor: pointer;
-    padding: 0.7rem 1rem 0.75rem 2.6rem; min-width: 15rem; min-height: 48px;
+    padding: 0.7rem 1rem 0.75rem 2.6rem; flex: 0 0 15.5rem; min-height: 48px; align-content: start; scroll-snap-align: start;
     border: 2px solid rgba(255, 243, 223, 0.28); background: rgba(23, 16, 11, 0.5);
   }
   .mip-pizza input { position: absolute; left: 0.9rem; top: 0.95rem; width: 1.05rem; height: 1.05rem; accent-color: var(--accent-gold); }

@@ -105,17 +105,25 @@ function creaScintille(quante = 36) {
   return punti;
 }
 
-/** Un ciocco: un cilindro un po' storto, con la corteccia fuori e il taglio chiaro in testa. */
-function creaCiocco(matCorteccia, matTaglio, raggio, lungo, bruciato) {
-  const g = new THREE.CylinderGeometry(raggio, raggio * 0.92, lungo, 14, 6, false);
+/**
+ * Un ciocco: storto, con la corteccia fuori e il taglio chiaro in testa. `spacco` > 0 è
+ * legna spaccata con l'accetta: resta mezzo tronco (o meno), con la faccia viva del legno.
+ */
+function creaCiocco(matCorteccia, matTaglio, raggio, lungo, bruciato, spacco = 0) {
+  const arco = spacco > 0 ? Math.PI * (1.25 - 0.45 * spacco) : Math.PI * 2;
+  const g = new THREE.CylinderGeometry(raggio, raggio * 0.92, lungo, spacco > 0 ? 18 : 26, 8, false, 0, arco);
   const p = g.attributes.position;
   const colori = new Float32Array(p.count * 3);
+  const seme = raggio * 733 + lungo * 91;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i) / lungo + 0.5;
     const a = Math.atan2(p.getZ(i), p.getX(i));
-    const gobba = 1 + 0.09 * Math.sin(a * 3 + y * 5) + 0.05 * Math.sin(a * 7 - y * 9);
-    p.setX(i, p.getX(i) * gobba + 0.006 * Math.sin(y * 6));
-    p.setZ(i, p.getZ(i) * gobba);
+    // nodi e costole della corteccia, e il tronco che non è mai dritto
+    const gobba = 1 + 0.09 * Math.sin(a * 3 + y * 5 + seme) + 0.05 * Math.sin(a * 7 - y * 9 + seme * 2) + 0.03 * Math.sin(a * 13 + y * 23);
+    p.setX(i, p.getX(i) * gobba + 0.008 * Math.sin(y * 5 + seme));
+    p.setZ(i, p.getZ(i) * gobba + 0.005 * Math.sin(y * 7 + seme * 1.7));
+    // la sega non taglia in piano: le teste sono un po' sbieche
+    if (Math.abs(Math.abs(p.getY(i)) - lungo / 2) < 1e-6) p.setY(i, p.getY(i) + 0.05 * p.getX(i) * Math.sign(p.getY(i)) + 0.004 * Math.sin(a * 5));
     // dalla parte del fuoco il ciocco è carbone
     const nero = 1 - bruciato * Math.min(1, Math.max(0, 1.25 - y * 1.1));
     colori[i * 3] = colori[i * 3 + 1] = colori[i * 3 + 2] = Math.max(0.06, nero);
@@ -128,6 +136,22 @@ function creaCiocco(matCorteccia, matTaglio, raggio, lungo, bruciato) {
   const m = new THREE.Mesh(g, [matCorteccia, matTaglio, matTaglio]);
   m.castShadow = true;
   m.receiveShadow = true;
+  if (spacco > 0) {
+    // le due facce dello spacco: legno vivo, dal midollo alla corteccia
+    for (const lato of [0, arco]) {
+      const faccia = new THREE.PlaneGeometry(raggio * 0.99, lungo * 0.985, 1, 4);
+      const pf = faccia.attributes.position, cf = new Float32Array(pf.count * 3).fill(1);
+      for (let i = 0; i < pf.count; i++) pf.setZ(i, 0.003 * Math.sin(pf.getY(i) * 31 + seme)); // la fibra strappata non è un piano
+      faccia.setAttribute('color', new THREE.BufferAttribute(cf, 3));
+      faccia.translate(raggio * 0.495, 0, 0);
+      faccia.computeVertexNormals();
+      const f = new THREE.Mesh(faccia, matTaglio);
+      // CylinderGeometry parte da +z e gira verso +x: la faccia va stesa lungo quel raggio
+      f.rotation.y = lato - Math.PI / 2;
+      f.castShadow = f.receiveShadow = true;
+      m.add(f);
+    }
+  }
   return m;
 }
 
@@ -139,7 +163,7 @@ export function creaFuoco(magazzino, { ombre = 1024 } = {}) {
   const gruppo = new THREE.Group();
 
   const corteccia = magazzino.superficie('corteccia', { scala: 0.45, vertexColors: true, roughness: 1 });
-  const taglio = magazzino.superficie('legno', { scala: 0.12, vertexColors: true, color: 0xd8b58a });
+  const taglio = magazzino.superficie('legno', { scala: 0.12, vertexColors: true, color: 0xd8b58a, side: THREE.DoubleSide });
   const matBraceCiocchi = corteccia.clone();
   matBraceCiocchi.emissive = new THREE.Color(0xff3a06);
   matBraceCiocchi.emissiveMap = trama(telaBrace(128, 7), [3, 2]);
@@ -154,10 +178,10 @@ export function creaFuoco(magazzino, { ombre = 1024 } = {}) {
     ciocchi.push(c);
   }
   // la legna di scorta, in fondo a destra del fuoco
-  for (const [x, z, ry, r, l, y] of [[0.36, -0.2, 0.25, 0.05, 0.38, 0], [0.45, -0.12, 0.18, 0.044, 0.36, 0], [0.4, -0.17, 0.3, 0.042, 0.34, 0.085]]) {
-    const c = creaCiocco(corteccia, taglio, r, l, 0);
-    c.rotation.set(Math.PI / 2, ry, 0);
-    c.position.set(x, r + y, z);
+  for (const [x, z, ry, r, l, y, spacco, rotola] of [[0.36, -0.2, 0.25, 0.055, 0.38, 0, 0.5, 2.2], [0.47, -0.13, 0.18, 0.05, 0.36, 0, 0, 0], [0.41, -0.17, 0.3, 0.05, 0.34, 0.07, 0.9, 2.6]]) {
+    const c = creaCiocco(corteccia, taglio, r, l, 0, spacco);
+    c.rotation.set(Math.PI / 2, ry, rotola);
+    c.position.set(x, r * (spacco ? 0.55 : 1) + y, z);
     gruppo.add(c);
   }
 

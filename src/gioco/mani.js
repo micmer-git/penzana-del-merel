@@ -28,6 +28,9 @@ const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _occhi = new THREE.Vector3();
+/** Le giunture che non si piegano (polso e nocche): se affondano loro, sale tutta la mano. */
+const PALMO = [0, 1, 5, 9, 13, 17];
+const PUNTE = [4, 8, 12, 16, 20];
 
 class Mano {
   constructor() {
@@ -36,6 +39,14 @@ class Mano {
     this.pizzico = new THREE.Vector3();
     this.velocita = new THREE.Vector3();
     this.giunti = new Float32Array(63);
+    /** Le giunture come si disegnano: quelle vere, fermate da quello che c'è sotto. */
+    this.visti = new Float32Array(63);
+    /** Dove sarebbero palmo e pizzico se le cose si lasciassero attraversare. */
+    this.palmoVero = new THREE.Vector3();
+    this.pizzicoVero = new THREE.Vector3();
+    /** Di quanto la mano è stata tenuta su (metri), e quanto stava premendo sotto la superficie. */
+    this.alzata = 0;
+    this.spinta = 0;
     this.pizzicoAttivo = false;
     this.evento = null; // 'preso' | 'lasciato', vale un fotogramma
     this.ultimaVista = -10;
@@ -75,25 +86,42 @@ function tingiPelle(mesh) {
       else if (/intermediate|proximal/.test(nome)) nocca += w;
     }
     const palmo = Math.max(0, (n ? n.getX(i) : 0) * versoPalmo);
-    const rosa = Math.min(1, punta * 0.9 + nocca * 0.3 + palmo * 0.35);
-    const chiaro = 0.94 + 0.1 * palmo;
-    col[i * 3] = chiaro * (1 + 0.03 * rosa);
-    col[i * 3 + 1] = chiaro * (1 - 0.13 * rosa);
-    col[i * 3 + 2] = chiaro * (1 - 0.12 * rosa);
+    const rosa = Math.min(1, punta * 0.9 + nocca * 0.32 + palmo * 0.4);
+    const chiaro = 0.92 + 0.13 * palmo;
+    col[i * 3] = chiaro * (1 + 0.04 * rosa);
+    col[i * 3 + 1] = chiaro * (1 - 0.17 * rosa);
+    col[i * 3 + 2] = chiaro * (1 - 0.16 * rosa);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }
 
 /** La pelle: opaca ma non gessosa, con un bordo caldo dove la luce l'attraversa. */
 function creaPelle(tinta = true) {
-  const pelle = new THREE.MeshStandardMaterial({ color: 0xd9a88a, roughness: 0.56, metalness: 0, envMapIntensity: 0.9, vertexColors: tinta });
+  const pelle = new THREE.MeshStandardMaterial({ color: 0xc99378, roughness: 0.66, metalness: 0, envMapIntensity: 0.55, vertexColors: tinta });
   pelle.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      `#include <emissivemap_fragment>
-      float bordoPelle = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.6);
-      totalEmissiveRadiance += vec3(0.40, 0.09, 0.04) * bordoPelle * 0.16;`,
-    );
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPelle;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPelle = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+      varying vec3 vPelle;
+      float plCaso(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+      float plRumore(vec3 p) {
+        vec3 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(plCaso(i), plCaso(i + vec3(1, 0, 0)), f.x), mix(plCaso(i + vec3(0, 1, 0)), plCaso(i + vec3(1, 1, 0)), f.x), f.y),
+          mix(mix(plCaso(i + vec3(0, 0, 1)), plCaso(i + vec3(1, 0, 1)), f.x), mix(plCaso(i + vec3(0, 1, 1)), plCaso(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+      }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      // la pelle non è di un colore solo: chiazze più rosse e più chiare, e la grana dei pori
+      float plChiazza = plRumore(vPelle * 95.0), plPori = plRumore(vPelle * 900.0);
+      diffuseColor.rgb *= vec3(1.0 + 0.07 * (plChiazza - 0.5), 1.0 - 0.1 * (plChiazza - 0.5), 1.0 - 0.12 * (plChiazza - 0.5)) * (0.955 + 0.09 * plPori);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + (plPori - 0.5) * 0.22 + (plChiazza - 0.5) * 0.1, 0.3, 1.0);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      // dove la luce la attraversa (i bordi delle dita) la pelle si scalda
+      float bordoPelle = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.4);
+      totalEmissiveRadiance += vec3(0.42, 0.085, 0.035) * bordoPelle * 0.2;`);
   };
   return pelle;
 }
@@ -102,6 +130,15 @@ export class Mani {
   constructor(scena, testa, creaOmbra, magazzino = null) {
     this.testa = testa; // la classe Testa: serve la rotazione di quando la fotocamera ha scattato
     this.mani = [new Mano(), new Mano()];
+    /** (x, z) → quota di quello che sta sotto (banco, impasto, ciotole). Lo dà la partita. */
+    this.suolo = null;
+    this._dita = [];
+    /** Col puntatore: i punti a cui la mano si porta in quota passandoci sopra (li dà la partita). */
+    this.bersagli = [];
+    /** Col puntatore: la mano sta giù, premuta su quello che c'è (per stendere l'impasto). */
+    this.premi = false;
+    /** Col puntatore: la quota a cui tenere le dita adesso (il mestolo che striscia sul disco), o null. */
+    this.quotaPuntatore = null;
     this.sorgente = 'nessuna';
     this.stato = 'spenta'; // 'spenta' | 'carico' | 'pronta' | 'errore'
     this.errore = null;
@@ -122,16 +159,41 @@ export class Mani {
     this.nodi.count = this.ossa.count = 0;
     scena.add(this.nodi, this.ossa);
 
-    // la manica bianca del pizzaiolo: chiude il polso e dice da dove arriva il braccio
-    // chiusa in fondo: guardando in giù non si deve vedere dentro un tubo vuoto
-    const geoManica = new THREE.CylinderGeometry(0.043, 0.029, 0.34, 24, 8, false).translate(0, 0.17, 0);
+    // il braccio: un palmo di avambraccio nudo, poi la manica bianca rimboccata del pizzaiolo
+    const geoBraccio = new THREE.CylinderGeometry(0.0335, 0.0275, 0.1, 20, 4, false).translate(0, 0.05, 0);
     {
-      // due pieghe, perché non sembri un tubo
+      // l'avambraccio non è un cono: si gonfia appena dopo il polso
+      const pp = geoBraccio.attributes.position;
+      for (let i = 0; i < pp.count; i++) {
+        if (Math.hypot(pp.getX(i), pp.getZ(i)) < 1e-6) continue;
+        const k = 1 + 0.05 * Math.sin((pp.getY(i) / 0.1) * Math.PI * 0.9);
+        pp.setX(i, pp.getX(i) * k);
+        pp.setZ(i, pp.getZ(i) * k);
+      }
+      geoBraccio.computeVertexNormals();
+    }
+    const profilo = [];
+    // il risvolto: due giri di stoffa arrotolata, poi la manica che si allarga verso il gomito
+    const giri = [[0.0, 0.07], [0.034, 0.07], [0.0405, 0.074], [0.043, 0.083], [0.0415, 0.093], [0.0445, 0.098], [0.046, 0.108], [0.0435, 0.119], [0.0405, 0.124], [0.041, 0.16], [0.0445, 0.24], [0.047, 0.36], [0.0, 0.36]];
+    giri.forEach(([raggio, y], i) => {
+      // fra un punto e l'altro la manica va infittita, o le pieghe non hanno dove stare
+      if (i > 0 && raggio > 0 && giri[i - 1][0] > 0) {
+        const [r0, y0] = giri[i - 1];
+        const passi = Math.ceil((y - y0) / 0.006);
+        for (let k = 1; k < passi; k++) profilo.push(new THREE.Vector2(r0 + ((raggio - r0) * k) / passi, y0 + ((y - y0) * k) / passi));
+      }
+      profilo.push(new THREE.Vector2(raggio, y));
+    });
+    const geoManica = new THREE.LatheGeometry(profilo, 36);
+    {
+      // le pieghe della stoffa: più fitte verso il gomito, e mai uguali tutt'intorno
       const pp = geoManica.attributes.position;
       for (let i = 0; i < pp.count; i++) {
         const y = pp.getY(i), a = Math.atan2(pp.getZ(i), pp.getX(i));
-        if (Math.hypot(pp.getX(i), pp.getZ(i)) < 1e-6) continue; // il centro dei due tappi
-        const k = 1 + 0.035 * Math.sin(y * 70 + a * 2) + (y < 0.012 ? 0.07 : 0);
+        if (Math.hypot(pp.getX(i), pp.getZ(i)) < 1e-6 || y < 0.125) continue;
+        // pieghe a spirale attorno al braccio, che si aprono verso il gomito; e una che corre per il lungo
+        const dentro = Math.min(1, (y - 0.125) / 0.05);
+        const k = 1 + dentro * (0.045 * Math.sin(y * 58 + a * 2) * (0.6 + 0.4 * Math.sin(a + y * 9)) + 0.022 * Math.sin(a * 3 + y * 23) + 0.02 * Math.max(0, Math.cos(a - 1.2)) ** 6);
         pp.setX(i, pp.getX(i) * k);
         pp.setZ(i, pp.getZ(i) * k);
       }
@@ -140,12 +202,17 @@ export class Mani {
     // cotone bianco: la trama (rilievo e ruvido) è quella dello strofinaccio, senza i quadri
     const stoffa = magazzino ? magazzino.superficie('tovaglia', { scala: 0.35 }) : new THREE.MeshStandardMaterial({ roughness: 0.92 });
     stoffa.map = null;
-    stoffa.color.setHex(0xcfc9bd);
+    stoffa.color.setHex(0xc9c3b6);
 
     this.mani.forEach((mano) => {
-      mano.manica = new THREE.Mesh(geoManica, stoffa);
-      mano.manica.castShadow = mano.manica.receiveShadow = true;
-      mano.manica.frustumCulled = false;
+      mano.manica = new THREE.Group();
+      const braccio = new THREE.Mesh(geoBraccio, pelleLiscia);
+      const manica = new THREE.Mesh(geoManica, stoffa);
+      for (const m of [braccio, manica]) {
+        m.castShadow = m.receiveShadow = true;
+        m.frustumCulled = false;
+        mano.manica.add(m);
+      }
       mano.manica.visible = false;
       scena.add(mano.manica);
     });
@@ -289,7 +356,7 @@ export class Mani {
 
   /** Una mano sola, guidata dal puntatore: si muove sul banco, il tasto è il pizzico. */
   avviaMouse(elemento, telecamera) {
-    const m = { x: 0, y: 0.25, giu: false, quota: 0.07, dentro: false, telecamera, raggio: new THREE.Raycaster(), piano: new THREE.Plane() };
+    const m = { x: 0, y: 0.25, giu: false, quota: 0.07, dentro: false, telecamera, raggio: new THREE.Raycaster(), piano: new THREE.Plane(), pianoY: BANCO_Y + 0.07 };
     this._mouse = m;
     const leggi = (e) => {
       const r = elemento.getBoundingClientRect();
@@ -320,7 +387,20 @@ export class Mani {
     if (!m || !m.dentro) return;
     const cam = typeof m.telecamera === 'function' ? m.telecamera() : m.telecamera;
     m.raggio.setFromCamera(_v.set(m.x, m.y, 0), cam);
-    m.piano.set(_su, -(BANCO_Y + m.quota));
+    // la quota della mano: quella scelta con la rotella, o quella della cosa che ha sotto
+    let quota = BANCO_Y + (this.premi ? -0.03 : m.quota);
+    let vicino = 0.05;
+    for (const b of this.bersagli) {
+      const d = m.raggio.ray.distanceToPoint(b);
+      if (d < vicino) {
+        vicino = d;
+        quota = b.y;
+      }
+    }
+    // con qualcosa fra le dita la quota non salta: resta dov'è finché non si lascia
+    if (this.quotaPuntatore != null) m.pianoY += (this.quotaPuntatore - m.pianoY) * 0.4;
+    else if (!m.giu || this.premi) m.pianoY += (quota - m.pianoY) * 0.4;
+    m.piano.set(_su, -m.pianoY);
     if (!m.raggio.ray.intersectPlane(m.piano, _a)) return;
     // oltre il banco il raggio corre lontano: la mano resta a portata di braccio
     _a.z = Math.max(-0.62, Math.min(-0.12, _a.z));
@@ -378,8 +458,8 @@ export class Mani {
           mano.giunti[k + 1] += (mis.giunti[k + 1] + dy - mano.giunti[k + 1]) * morbido;
           mano.giunti[k + 2] += (mis.giunti[k + 2] + dz - mano.giunti[k + 2]) * morbido;
         }
-        mano.palmo.set(p[0], p[1], p[2]);
-        mano.pizzico.set(mis.pizzico[0] + dx, mis.pizzico[1] + dy, mis.pizzico[2] + dz);
+        mano.palmoVero.set(p[0], p[1], p[2]);
+        mano.pizzicoVero.set(mis.pizzico[0] + dx, mis.pizzico[1] + dy, mis.pizzico[2] + dz);
         mano.evento = aggiornaPizzico(mano._stato, mis.rapporto, Math.min(dtMis, 0.2));
         mano.pizzicoAttivo = mano._stato.attivo;
         mano.ultimaVista = t;
@@ -389,6 +469,38 @@ export class Mani {
         mano._haPrima = false;
         mano.velocita.set(0, 0, 0);
       }
+
+      // ---- la mano non passa attraverso le cose: quello che c'è sotto la ferma
+      const gv = mano.giunti, vg = mano.visti;
+      let alza = 0;
+      if (mano.visibile && this.suolo) {
+        for (const k of PALMO) {
+          const serve = this.suolo(gv[k * 3], gv[k * 3 + 2]) + (k === 0 ? 0.017 : 0.011) - gv[k * 3 + 1];
+          if (serve > alza) alza = serve;
+        }
+      }
+      mano.spinta = alza;
+      // sale in fretta e scende piano: scavalcando l'orlo di una ciotola non fa uno scatto
+      mano.alzata += (alza - mano.alzata) * Math.min(1, dt * (alza > mano.alzata ? 40 : 10) + (dt > 0 ? 0 : 1));
+      if (mano.alzata < alza - 0.03) mano.alzata = alza - 0.03;
+      for (let k = 0; k < 63; k++) vg[k] = gv[k];
+      for (let k = 1; k < 63; k += 3) vg[k] += mano.alzata;
+      if (mano.visibile && this.suolo) {
+        // le dita invece si piegano: ogni falange si appoggia dove trova
+        for (let k = 2; k < 21; k++) {
+          if (k === 5 || k === 9 || k === 13 || k === 17) continue;
+          const giu = this.suolo(vg[k * 3], vg[k * 3 + 2]) + 0.0078;
+          if (vg[k * 3 + 1] < giu) {
+            mano.spinta = Math.max(mano.spinta, giu - vg[k * 3 + 1]);
+            vg[k * 3 + 1] = giu;
+          }
+        }
+      }
+      mano.palmo.copy(mano.palmoVero);
+      mano.palmo.y += mano.alzata;
+      mano.pizzico.copy(mano.pizzicoVero);
+      mano.pizzico.y += mano.alzata;
+      if (mano.visibile && this.suolo) mano.pizzico.y = Math.max(mano.pizzico.y, this.suolo(mano.pizzico.x, mano.pizzico.z) + 0.008);
 
       if (mano.visibile && dt > 0) {
         if (mano._haPrima) {
@@ -400,7 +512,7 @@ export class Mani {
       }
 
       // disegno
-      const g = mano.giunti;
+      const g = mano.visti;
       const vera = mano.visibile ? mano.modelli[mano.lato] : null;
       for (const [lato, m] of Object.entries(mano.modelli)) if (m) m.radice.visible = !!vera && lato === mano.lato;
       mano.manica.visible = this.ombre[i].visible = mano.visibile;
@@ -432,15 +544,23 @@ export class Mani {
         const segno = mano.lato === 'sinistra' ? -1 : 1;
         _v.set(testaP.x + segno * 0.2, testaP.y - 0.4, testaP.z + 0.08).sub(polso).normalize();
         _v.multiplyScalar(0.55).addScaledVector(versoDita, -0.45).normalize(); // l'asse della manica
+        if (this.suolo) {
+          // il braccio non affonda nel banco: a metà e in fondo alla manica deve starci sopra
+          for (const lungo of [0.17, 0.34]) {
+            const y = polso.y + _v.y * lungo;
+            const giu = this.suolo(polso.x + _v.x * lungo, polso.z + _v.z * lungo) + 0.046;
+            if (y < giu) { _v.y += (giu - y) / lungo; _v.normalize(); }
+          }
+        }
         // larga come il polso: l'asse largo è quello fra indice e mignolo
         _s.set(g[15] - g[51], g[16] - g[52], g[17] - g[53]);
         _s.addScaledVector(_v, -_s.dot(_v)).normalize();
         const terzo = _b.crossVectors(_s, _v);
         _m.makeBasis(_s, _v, terzo);
         const k = lungoPalmo / 0.095;
-        mano.manica.position.copy(polso).addScaledVector(_v, -0.004);
+        mano.manica.position.copy(polso).addScaledVector(_v, -0.012 * k);
         mano.manica.quaternion.setFromRotationMatrix(_m);
-        mano.manica.scale.set(k * 1.08, 1, k * 0.82);
+        mano.manica.scale.set(k * 1.1, 1, k * 0.84);
       }
       // l'ombra sul banco dice quanto è alta la mano
       const alta = Math.max(0, mano.palmo.y - BANCO_Y);
@@ -456,6 +576,19 @@ export class Mani {
     this.ossa.count = nOssa;
     this.nodi.instanceMatrix.needsUpdate = true;
     this.ossa.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Le sfere con cui le mani spingono quello che trovano: le punte delle dita e il palmo. */
+  dita() {
+    const fuori = this._dita;
+    fuori.length = 0;
+    for (const mano of this.mani) {
+      if (!mano.visibile) continue;
+      const g = mano.visti, v = mano.velocita;
+      for (const k of PUNTE) fuori.push({ x: g[k * 3], y: g[k * 3 + 1], z: g[k * 3 + 2], r: 0.009, vx: v.x, vy: v.y, vz: v.z });
+      fuori.push({ x: mano.palmo.x, y: mano.palmo.y - 0.004, z: mano.palmo.z, r: 0.026, vx: v.x, vy: v.y, vz: v.z });
+    }
+    return fuori;
   }
 
   /** C'è almeno una mano in vista? */

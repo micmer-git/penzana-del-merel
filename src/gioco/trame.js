@@ -176,6 +176,11 @@ export function telaCotto(n = 256) {
  */
 export function teleImpasto(n = 512) {
   const r = creaRumore(83);
+  const CELLE = 9;
+  const casoCella = (i, j, k) => {
+    const x = Math.sin((((i % CELLE) + CELLE) % CELLE) * 127.1 + (((j % CELLE) + CELLE) % CELLE) * 311.7 + k * 74.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
   const dati = tela(n);
   const imgD = dati.getContext('2d').createImageData(n, n);
   let k = 0;
@@ -183,12 +188,23 @@ export function teleImpasto(n = 512) {
     const m = r.strati(u, v, 5, 4);
     const grana = r.strati(u + 0.21, v + 0.63, 70, 3);
     const farina = scalino(0.52, 0.78, r.strati(u + 0.7, v + 0.2, 9, 3)) * (0.35 + 0.65 * scalino(0.45, 0.75, grana));
-    const bolla = scalino(0.76, 0.84, r(u * 22 + 5.5, v * 22 + 1.5, 22));
-    const l = 0.9 + m * 0.13 - bolla * 0.035;
+    // le bolle d'aria sotto la pelle dell'impasto: cupole tonde, una ogni tanto, da uno a tre centimetri
+    let bolla = 0;
+    const cu = u * CELLE, cv = v * CELLE;
+    for (let dj = -1; dj <= 1; dj++) {
+      for (let di = -1; di <= 1; di++) {
+        const ci = Math.floor(cu) + di, cj = Math.floor(cv) + dj;
+        if (casoCella(ci, cj, 0) > 0.42) continue;
+        const raggio = 0.14 + 0.26 * casoCella(ci, cj, 1);
+        const q = ((cu - ci - 0.3 - 0.4 * casoCella(ci, cj, 2)) ** 2 + (cv - cj - 0.3 - 0.4 * casoCella(ci, cj, 3)) ** 2) / (raggio * raggio);
+        if (q < 1) bolla = Math.max(bolla, (1 - q) * (1 - q) * (0.5 + 0.5 * casoCella(ci, cj, 4)));
+      }
+    }
+    const l = 0.9 + m * 0.13 + bolla * 0.03;
     px[0] = mescola(216 * l, 240, farina * 0.7);
     px[1] = mescola(194 * l, 234, farina * 0.7);
     px[2] = mescola(152 * l, 220, farina * 0.7);
-    imgD.data[k] = 122 + (m - 0.5) * 30 + bolla * 12; // rosso: le gobbe, pochi decimi di millimetro
+    imgD.data[k] = 118 + (m - 0.5) * 30 + bolla * 22; // rosso: le gobbe, pochi decimi di millimetro; le bolle poco più di uno
     imgD.data[k + 1] = mescola(196, 245, farina); // verde: opaco, e la farina di più
     imgD.data[k + 2] = 128 + (grana - 0.5) * 190 + farina * 30; // blu: la grana
     imgD.data[k + 3] = 255;
@@ -196,63 +212,6 @@ export function teleImpasto(n = 512) {
   });
   dati.getContext('2d').putImageData(imgD, 0, 0);
   return { colore, dati };
-}
-
-/**
- * I timbri del pomodoro: macchie dal bordo irregolare, da stampare sulla pizza a ogni
- * mestolata. Ognuno ha il colore e i dati (più alto dell'impasto, e lucido).
- */
-export function timbriSugo(n = 128, quanti = 5) {
-  const r = creaRumore(131);
-  const timbri = [];
-  for (let t = 0; t < quanti; t++) {
-    const ox = t * 3.37, oy = t * 1.91;
-    const maschera = (u, v) => {
-      const x = u - 0.5, y = v - 0.5;
-      const d = Math.hypot(x, y) * 2;
-      const a = Math.atan2(y, x);
-      // il bordo non è un cerchio: si allarga e rientra
-      const orlo = 0.8 + 0.16 * (r.strati(0.5 + Math.cos(a) * 0.25 + ox, 0.5 + Math.sin(a) * 0.25 + oy, 4, 2) - 0.5) * 2;
-      return 1 - scalino(orlo * 0.55, orlo, d);
-    };
-    const dati = tela(n);
-    const imgD = dati.getContext('2d').createImageData(n, n);
-    let k = 0;
-    const colore = dipingi(n, (u, v, px) => {
-      const m = maschera(u, v);
-      const polpa = r.strati(u + ox, v + oy, 5, 3);
-      const fine = r.strati(u + oy, v + ox, 22, 2);
-      const seme = scalino(0.86, 0.9, r(u * 30 + ox * 7, v * 30 + oy * 7, 30)) * scalino(0.5, 0.62, fine);
-      const chiaro = scalino(0.38, 0.8, polpa);
-      px[0] = mescola(mescola(150, 198, chiaro), 222, seme * 0.6);
-      px[1] = mescola(mescola(20, 44, chiaro), 150, seme * 0.6);
-      px[2] = mescola(mescola(10, 20, chiaro), 70, seme * 0.6);
-      px[3] = 255 * m * 0.8;
-      imgD.data[k] = 150 + (polpa - 0.5) * 34 + seme * 12; // un millimetro e mezzo sopra l'impasto
-      imgD.data[k + 1] = 70 + fine * 30; // bagnato: lucido
-      imgD.data[k + 2] = 128 + (fine - 0.5) * 120;
-      imgD.data[k + 3] = 255 * Math.min(1, m * 1.25);
-      k += 4;
-    });
-    dati.getContext('2d').putImageData(imgD, 0, 0);
-    timbri.push({ colore, dati });
-  }
-  return timbri;
-}
-
-/** Fetta di salame: rosso con gli occhi di grasso. */
-export function telaSalame(n = 128) {
-  const r = creaRumore(97);
-  return dipingi(n, (u, v, px) => {
-    const d = Math.hypot(u - 0.5, v - 0.5) * 2;
-    const grasso = scalino(0.66, 0.74, r(u * 9, v * 9, 9));
-    const m = r.strati(u, v, 8, 3);
-    const bordo = scalino(0.86, 0.98, d);
-    px[0] = mescola(mescola(168, 236, grasso), 120, bordo) * (0.85 + m * 0.3);
-    px[1] = mescola(mescola(44, 214, grasso), 30, bordo) * (0.85 + m * 0.3);
-    px[2] = mescola(40, 196, grasso) * (1 - bordo * 0.5) * (0.85 + m * 0.3);
-    px[3] = d > 1 ? 0 : 255;
-  });
 }
 
 /** Una macchia tonda e morbida, per le ombre finte sotto mani e ciotole. */
@@ -273,21 +232,26 @@ export function telaAlone(n = 64) {
   });
 }
 
-/** La passata di pomodoro: rossa, con la polpa più chiara e qualche seme. Torna colore e rilievo. */
+/**
+ * La passata di pomodoro: rosso cupo, coi pezzi di pelato più chiari, la fibra della
+ * polpa e pochi semi piccoli (a grandezza vera: due millimetri). Torna colore e rilievo.
+ */
 export function teleSugo(n = 256) {
   const r = creaRumore(71);
   const rilievo = tela(n);
   const imgR = rilievo.getContext('2d').createImageData(n, n);
   let k = 0;
   const colore = dipingi(n, (u, v, px) => {
-    const polpa = r.strati(u, v, 6, 4);
-    const fine = r.strati(u + 0.37, v + 0.11, 28, 3);
-    const seme = scalino(0.86, 0.9, r(u * 38 + 3.1, v * 38 + 7.7, 38)) * scalino(0.56, 0.66, fine);
-    const chiaro = scalino(0.4, 0.8, polpa);
-    let R = mescola(118, 172, chiaro), G = mescola(12, 30, chiaro), B = mescola(6, 14, chiaro);
-    R = mescola(R, 204, seme * 0.6); G = mescola(G, 132, seme * 0.6); B = mescola(B, 60, seme * 0.6);
-    px[0] = R; px[1] = G; px[2] = B;
-    const alt = 120 + (polpa - 0.5) * 150 + (fine - 0.5) * 70 + seme * 40;
+    const polpa = r.strati(u, v, 5, 4);
+    const pezzi = scalino(0.4, 0.72, r.strati(u + 0.31, v + 0.77, 11, 3));
+    const fine = r.strati(u + 0.37, v + 0.11, 44, 3);
+    const seme = scalino(0.9, 0.95, r(u * 72 + 3.1, v * 72 + 7.7, 72)) * scalino(0.5, 0.62, fine);
+    let R = mescola(104, 148, polpa), G = mescola(11, 24, polpa), B = mescola(7, 12, polpa);
+    R = mescola(R, 168, pezzi * 0.4); G = mescola(G, 38, pezzi * 0.4); B = mescola(B, 16, pezzi * 0.4);
+    const fibra = 0.9 + 0.2 * fine;
+    R = mescola(R * fibra, 208, seme * 0.45); G = mescola(G * fibra, 150, seme * 0.45); B = mescola(B * fibra, 72, seme * 0.45);
+    px[0] = Math.min(255, R); px[1] = Math.min(255, G); px[2] = Math.min(255, B);
+    const alt = 112 + (polpa - 0.5) * 120 + pezzi * 46 + (fine - 0.5) * 64 + seme * 26;
     imgR.data[k] = imgR.data[k + 1] = imgR.data[k + 2] = Math.max(0, Math.min(255, alt));
     imgR.data[k + 3] = 255;
     k += 4;
@@ -312,18 +276,29 @@ export function telaBrace(n = 256, seme = 3) {
   });
 }
 
-/** Spolvero di farina sul banco attorno all'impasto: un velo di polvere, più fitto al centro. */
+/**
+ * Spolvero di farina sul banco attorno all'impasto. Non è una nebbia: sta a chiazze
+ * dal bordo netto, ha la grana della polvere, le strisciate di chi ci ha passato la
+ * mano, e intorno i granelli sparsi.
+ */
 export function telaFarina(n = 512) {
   const r = creaRumore(101);
   return dipingi(n, (u, v, px) => {
     const d = Math.hypot(u - 0.5, v - 0.5) * 2;
-    const nuvola = r.strati(u, v, 6, 4);
-    const polvere = r.strati(u + 0.4, v + 0.1, 40, 4);
-    // le ditate: dove la mano ha passato, la farina è andata via a strisce
-    const striscia = scalino(0.5, 0.8, r.strati(u * 0.5 + v * 0.8, v * 0.25, 18, 3));
-    const velo = Math.max(0, 1 - scalino(0.12, 1, d + (nuvola - 0.5) * 0.3));
-    px[0] = 248; px[1] = 244; px[2] = 235;
-    px[3] = 255 * Math.min(1, velo * (0.3 + 0.75 * polvere) * (1 - 0.4 * striscia));
+    const chiazze = r.strati(u, v, 5, 4);
+    const sbuffi = r.strati(u + 0.63, v + 0.29, 13, 3);
+    const fine = r.strati(u + 0.4, v + 0.1, 90, 3);
+    // i granelli: uno ogni tanto, grande un punto della tela (mezzo millimetro), non una macchia
+    const g = Math.sin((Math.floor(u * n) * 12.9898 + Math.floor(v * n) * 78.233)) * 43758.5453;
+    const granello = g - Math.floor(g);
+    const striscia = scalino(0.5, 0.78, r.strati(u * 0.5 + v * 0.8, v * 0.25, 14, 3));
+    // quanta ce n'è: di più vicino all'impasto, e dove è caduta a sbuffi
+    const quanta = (1 - scalino(0.2, 0.92, d)) * 0.62 + (chiazze - 0.5) * 0.95 + (sbuffi - 0.5) * 0.45;
+    let a = scalino(0.26, 0.54, quanta) * (0.16 + 0.5 * fine) * (1 - 0.6 * striscia);
+    if (granello > 0.93) a = Math.max(a, scalino(0.05, 0.4, quanta + 0.24) * (0.25 + 0.6 * (granello - 0.93) / 0.07));
+    a *= 1 - scalino(0.72, 0.98, d); // ai bordi della tela non ce n'è: non si deve vedere il quadrato
+    px[0] = 250; px[1] = 246; px[2] = 238;
+    px[3] = 255 * Math.min(1, a);
   });
 }
 

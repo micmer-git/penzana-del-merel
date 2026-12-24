@@ -10,16 +10,25 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BANCO_Y, CENTRO, FORNO } from './logica.js';
-import { telaFarina, telaFuliggine, telaOmbra, teleSugo, trama, tramaRilievo } from './trame.js';
+import { telaFarina, telaFuliggine, telaOmbra, teleSugo, trama, tramaRilievo, creaRumore } from './trame.js';
 import { inMetri } from './materiali.js';
 import { creaFuoco } from './fuoco.js';
-import { creaPezzo } from './pezzi.js';
 
-/** Dove stanno le cose sul banco (x, z). */
+/**
+ * Dove stanno le cose sul banco (x, z). Niente tocca niente: lo controlla la prova
+ * automatica (`ingombri()` qui sotto), che confronta queste impronte con gli oggetti veri.
+ * Il banco va da x = ±0.8 e da z = −0.81 a −0.05; da z = −0.66 in là, al centro,
+ * sporge la soglia del forno; l'impasto steso al massimo arriva a 19 cm dal centro.
+ */
 export const POSTI = {
-  pentola: [-0.35, -0.47],
-  ciotole: [[0.35, -0.47], [0.33, -0.27], [-0.33, -0.27], [0.21, -0.655]],
-  campanello: [-0.2, -0.6],
+  pentola: [-0.36, -0.5],
+  // tre a destra in fila, due a sinistra davanti alla pentola: la quinta serve solo alla 4 Stagioni
+  ciotole: [[0.335, -0.36], [0.335, -0.53], [0.335, -0.19], [-0.42, -0.3], [-0.3, -0.17]],
+  campanello: [0.19, -0.17],
+  cartoni: [0.614, -0.613],
+  tagliere: [-0.66, -0.56],
+  brocca: [-0.68, -0.69],
+  strofinaccio: [0.67, -0.235],
   palaPiede: new THREE.Vector3(0.5, BANCO_Y, -0.18), // vicino a chi gioca: si prende a braccio raccolto
   palaCima: new THREE.Vector3(0.56, BANCO_Y + 1.05, -0.775),
 };
@@ -30,6 +39,12 @@ const FACCIA_Z = FORNO.boccaZ;
 const SPESSORE = 0.16;
 const CUPOLA = { z: -1.42, r: 0.62, schiaccia: 0.8 };
 const STANZA = { mezza: 2.2, alta: 3.2, fondo: 1.7 };
+
+/** Le misure degli oggetti scansionati, dopo la scala con cui stanno sul banco (metri). */
+const SCALA_CIOTOLA = 1.15;
+const SCALA_PENTOLA = 0.82;
+export const CIOTOLA = { raggio: 0.0655 * SCALA_CIOTOLA, alta: 0.073 * SCALA_CIOTOLA };
+export const PENTOLA = { raggio: 0.151 * SCALA_PENTOLA, alta: 0.108 * SCALA_PENTOLA, manici: 0.183 * SCALA_PENTOLA, pelo: 0.058, giro: 0.5 };
 
 /** La pala: piatto 35×37 cm, manico 95 cm. L'origine è al centro del piatto. */
 export const PALA = { piatto: 0.37, manico: 0.95 };
@@ -119,7 +134,9 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
     lampada.shadow.camera.near = 0.35;
     lampada.shadow.camera.far = 3.2;
     lampada.shadow.bias = -0.0008;
-    lampada.shadow.normalBias = 0.01;
+    // quanto si scosta chi riceve l'ombra: un centimetro toglieva l'ombra di contatto ai condimenti,
+    // che sono alti pochi millimetri. Si scosta di qualche punto della mappa, non di più.
+    lampada.shadow.normalBias = 0.002 * (2048 / ombre);
     lampada.shadow.radius = 2.5;
   }
   scena.add(lampada, lampada.target);
@@ -255,6 +272,7 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   // la soglia di pietra e il rialzo che la porta
   const soglia = ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(0.84, 0.05, 0.34, 2, 0.008)), M.cotto));
   soglia.position.set(0, y0 - 0.025, FACCIA_Z - 0.03);
+  soglia.name = 'soglia';
   forno.add(soglia);
   const rialzo = ombreSi(new THREE.Mesh(inMetri(new THREE.BoxGeometry(0.8, y0 - 0.05 - BANCO_Y, 0.12)), M.mattoni));
   rialzo.position.set(0, (y0 - 0.05 + BANCO_Y) / 2, FACCIA_Z + 0.06);
@@ -314,7 +332,7 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
 
   // la farina spolverata: prende luce e ombra come il resto
   const farina = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.7, 0.7).rotateX(-Math.PI / 2),
+    new THREE.PlaneGeometry(0.62, 0.62).rotateX(-Math.PI / 2),
     new THREE.MeshStandardMaterial({ map: trama(telaFarina(1024)), transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }),
   );
   farina.position.set(CENTRO.x, BANCO_Y + 0.0012, CENTRO.z);
@@ -342,21 +360,41 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   // ---- la pentola di rame col pomodoro, e il cucchiaio di legno
   const pentola = new THREE.Group();
   pentola.position.set(POSTI.pentola[0], BANCO_Y, POSTI.pentola[1]);
-  const pelati = new THREE.Mesh(new THREE.CircleGeometry(0.108, 40).rotateX(-Math.PI / 2), M.sugo);
-  pelati.position.y = 0.062;
-  pelati.receiveShadow = true;
-  pentola.add(pelati);
+  {
+    // i pelati schiacciati a mano: un pelo mosso, coi pezzi che affiorano
+    const rP = PENTOLA.raggio - 0.012;
+    const anelli = new THREE.RingGeometry(0.0001, rP, 56, 14).rotateX(-Math.PI / 2);
+    const pp = anelli.attributes.position, uvp = anelli.attributes.uv;
+    const rum = creaRumore(47);
+    for (let i = 0; i < pp.count; i++) {
+      const x = pp.getX(i), z = pp.getZ(i);
+      const d = Math.hypot(x, z) / rP;
+      const pezzi = Math.max(0, rum.strati(0.5 + x * 3.1, 0.5 + z * 3.1, 9, 2) - 0.52) * 0.022;
+      const onda = (rum.strati(0.5 + x * 1.3, 0.2 + z * 1.3, 4, 2) - 0.5) * 0.004;
+      // contro il rame il pomodoro sale un filo: è denso, bagna la parete
+      pp.setY(i, (pezzi + onda) * (1 - d * d * d) + 0.0025 * d * d * d * d);
+      uvp.setXY(i, 0.5 + x * 3.2, 0.5 + z * 3.2);
+    }
+    anelli.computeVertexNormals();
+    const pelati = new THREE.Mesh(anelli, M.sugo);
+    pelati.position.y = PENTOLA.pelo;
+    pelati.receiveShadow = true;
+    pentola.add(pelati);
+    pentola.userData.pelati = pelati;
+  }
   banco.add(pentola);
-  ombraFissa(POSTI.pentola[0], POSTI.pentola[1], 0.19, 0.45);
+  ombraFissa(POSTI.pentola[0], POSTI.pentola[1], 0.17, 0.45);
   magazzino.oggetto('pentola').then((o) => {
     if (!o) {
       // di riserva: un tegame tornito
-      const profilo = [[0.0, 0.004], [0.105, 0.004], [0.125, 0.02], [0.13, 0.086], [0.134, 0.088], [0.126, 0.02], [0.1, 0.012], [0, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
+      const R = PENTOLA.raggio, A = PENTOLA.alta;
+      const profilo = [[0.0, 0.004], [R - 0.02, 0.004], [R - 0.004, 0.02], [R, A - 0.002], [R + 0.004, A], [R - 0.006, 0.02], [R - 0.024, 0.012], [0, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
       o = ombreSi(new THREE.Mesh(new THREE.LatheGeometry(profilo, 40), M.ottone));
     } else {
-      o.scale.setScalar(0.82);
-      o.rotation.y = 0.5;
+      o.scale.setScalar(SCALA_PENTOLA);
+      o.rotation.y = PENTOLA.giro;
     }
+    o.name = 'pentola';
     pentola.add(o);
   });
 
@@ -365,13 +403,16 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   // disco, dove la fotocamera la vede.
   const mestolo = new THREE.Group();
   const versoMano = new THREE.Vector3(0, 0.6, 0.8).normalize();
-  const sugoNellaCoppa = new THREE.Mesh(new THREE.SphereGeometry(0.026, 18, 10).scale(1, 0.32, 1.25), M.sugo);
-  sugoNellaCoppa.position.set(0, 0.012, 0);
+  // il pomodoro nella paletta: un pelo appena bombato, non una palla
+  const sugoNellaCoppa = new THREE.Mesh(new THREE.SphereGeometry(0.0235, 20, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.2, 1.22), M.sugo);
+  sugoNellaCoppa.position.set(0, 0.0085, 0);
   mestolo.add(sugoNellaCoppa);
   mestolo.userData.sugo = sugoNellaCoppa;
   mestolo.userData.presa = new THREE.Vector3().addScaledVector(versoMano, 0.19); // dove si pizzica
-  mestolo.userData.riposoP = new THREE.Vector3(POSTI.pentola[0] + 0.02, BANCO_Y + 0.062, POSTI.pentola[1] + 0.01);
-  mestolo.userData.riposoQ = new THREE.Quaternion().setFromUnitVectors(versoMano, new THREE.Vector3(0.3, 0.62, 0.72).normalize());
+  // a riposo sta nella pentola: la paletta nel pomodoro, il manico appoggiato all'orlo dalla parte di chi gioca
+  const aRiposo = new THREE.Vector3(0.35, 0.26, 0.9).normalize();
+  mestolo.userData.riposoP = new THREE.Vector3(POSTI.pentola[0] - 0.035 * aRiposo.x, BANCO_Y + PENTOLA.pelo - 0.006, POSTI.pentola[1] - 0.035 * aRiposo.z);
+  mestolo.userData.riposoQ = new THREE.Quaternion().setFromUnitVectors(versoMano, aRiposo);
   mestolo.position.copy(mestolo.userData.riposoP);
   mestolo.quaternion.copy(mestolo.userData.riposoQ);
   scena.add(mestolo);
@@ -411,44 +452,83 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
     mestolo.add(o);
   });
 
-  // ---- le ciotole di legno: si riempiono quando si sceglie la ricetta
-  const SCALA_CIOTOLA = 1.36;
+  // il filo di pomodoro che cola dal mestolo: alto 1, con la cima nell'origine; la partita lo allunga
+  const colata = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0075, 1, 12, 6, true).translate(0, -0.5, 0), M.sugo);
+  {
+    // non è un tubo: si stringe e si allarga mentre scende
+    const pc = colata.geometry.attributes.position;
+    for (let i = 0; i < pc.count; i++) {
+      const k = 1 + 0.22 * Math.sin(pc.getY(i) * 17 + 1.3);
+      pc.setX(i, pc.getX(i) * k);
+      pc.setZ(i, pc.getZ(i) * k);
+    }
+    colata.geometry.computeVertexNormals();
+  }
+  colata.visible = false;
+  colata.castShadow = true;
+  scena.add(colata);
+
+  // ---- le ciotole di legno: si mostrano quelle che servono alla ricetta
+  /** L'interno di una ciotola: quanto è alta, sopra il banco, a ogni distanza dal suo centro. */
+  const N_PROFILO = 28;
+  const profiloCiotola = new Float32Array(N_PROFILO + 1);
+  for (let k = 0; k <= N_PROFILO; k++) {
+    // di riserva (e finché la scansione non arriva): una scodella tornita
+    const d = k / N_PROFILO;
+    profiloCiotola[k] = d < 0.5 ? 0.012 : d > 0.97 ? CIOTOLA.alta : 0.012 + (CIOTOLA.alta - 0.012) * ((d - 0.5) / 0.47) ** 1.7;
+  }
+  /** Altezza della ciotola sopra il banco a distanza `d` dal suo centro; 0 se si è fuori. */
+  const altoCiotola = (d) => {
+    const t = (d / CIOTOLA.raggio) * N_PROFILO;
+    if (t >= N_PROFILO) return 0;
+    const i = Math.floor(t);
+    return profiloCiotola[i] + (profiloCiotola[i + 1] - profiloCiotola[i]) * (t - i);
+  };
   const ciotole = POSTI.ciotole.map(([x, z], i) => {
     const g = new THREE.Group();
     g.position.set(x, BANCO_Y, z);
     g.rotation.y = i * 1.7;
     g.visible = false;
-    g.userData.ombra = ombraFissa(x, z, 0.12, 0.42);
+    g.userData.ombra = ombraFissa(x, z, CIOTOLA.raggio * 1.45, 0.42);
     g.userData.ombra.visible = false;
-    g.userData.contenuto = new THREE.Group();
-    g.userData.contenuto.position.y = 0.022;
-    g.add(g.userData.contenuto);
     banco.add(g);
     return g;
   });
   magazzino.oggetto('ciotola').then((o) => {
     if (!o) {
-      const profilo = [[0.0, 0.004], [0.04, 0.004], [0.066, 0.02], [0.082, 0.062], [0.086, 0.064], [0.072, 0.022], [0.04, 0.012], [0, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
+      const profilo = [];
+      for (let k = 0; k <= N_PROFILO; k++) profilo.push(new THREE.Vector2((k / N_PROFILO) * CIOTOLA.raggio, profiloCiotola[k]));
+      profilo.push(new THREE.Vector2(CIOTOLA.raggio + 0.004, CIOTOLA.alta - 0.002), new THREE.Vector2(CIOTOLA.raggio * 0.55, 0), new THREE.Vector2(0, 0));
       o = ombreSi(new THREE.Mesh(new THREE.LatheGeometry(profilo, 36), M.legno));
-    } else o.scale.setScalar(SCALA_CIOTOLA);
+    } else {
+      o.scale.setScalar(SCALA_CIOTOLA);
+      // l'interno vero della scansione: un raggio dall'alto a ogni distanza, tutt'intorno
+      o.updateMatrixWorld(true);
+      const raggio = new THREE.Raycaster();
+      const giu = new THREE.Vector3(0, -1, 0), da = new THREE.Vector3();
+      for (let k = 0; k <= N_PROFILO; k++) {
+        const d = Math.min(0.985, k / N_PROFILO) * CIOTOLA.raggio;
+        let alto = 0, visti = 0;
+        for (let a = 0; a < 8; a++) {
+          da.set(Math.cos(a * 0.785 + 0.2) * d, 0.5, Math.sin(a * 0.785 + 0.2) * d);
+          raggio.set(da, giu);
+          const colpo = raggio.intersectObject(o, true)[0];
+          if (colpo) { alto = Math.max(alto, colpo.point.y); visti++; }
+        }
+        if (visti) profiloCiotola[k] = alto;
+      }
+      profiloCiotola[N_PROFILO] = Math.max(profiloCiotola[N_PROFILO], profiloCiotola[N_PROFILO - 1]);
+    }
+    o.name = 'ciotola';
     ciotole.forEach((g, i) => g.add(i ? o.clone() : o));
   });
 
-  /** Riempie le ciotole per una ricetta: una per condimento. */
+  /** Mostra le ciotole che servono a una ricetta: una per condimento. I pezzi ce li mette la partita. */
   function preparaCiotole(condimenti) {
     ciotole.forEach((g, i) => {
       const c = condimenti[i];
       g.visible = g.userData.ombra.visible = !!c;
-      g.userData.contenuto.clear();
       g.userData.tipo = c ? c.tipo : null;
-      if (!c) return;
-      for (let k = 0; k < 9; k++) {
-        const p = creaPezzo(c.tipo);
-        const a = (k / 8) * Math.PI * 2 + i, r = k === 8 ? 0 : 0.03 + (k % 2) * 0.012;
-        p.position.set(Math.cos(a) * r, 0.012 + (k % 3) * 0.007, Math.sin(a) * r);
-        p.rotation.y = a * 2.3;
-        g.userData.contenuto.add(p);
-      }
     });
   }
 
@@ -510,44 +590,47 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
 
   // ---- i cartoni d'asporto, col marchio vero
   const cartoni = new THREE.Group();
-  cartoni.position.set(-0.59, BANCO_Y, -0.63);
-  cartoni.rotation.y = 0.18;
+  cartoni.position.set(POSTI.cartoni[0], BANCO_Y, POSTI.cartoni[1]);
+  cartoni.name = 'cartoni';
   const geoCartone = inMetri(new RoundedBoxGeometry(0.34, 0.042, 0.34, 1, 0.003));
   for (let i = 0; i < 4; i++) {
     const c = ombreSi(new THREE.Mesh(geoCartone, M.cartone));
     c.position.set((i % 2) * 0.008, 0.021 + i * 0.0425, (i % 3) * 0.005);
-    c.rotation.y = (i % 2 ? 1 : -1) * 0.03 * i;
+    c.rotation.y = (i % 2 ? 1 : -1) * 0.012 * i; // quasi in pila: storti di un dito
     cartoni.add(c);
   }
   banco.add(cartoni);
-  ombraFissa(-0.59, -0.63, 0.27, 0.45);
+  ombraFissa(POSTI.cartoni[0], POSTI.cartoni[1], 0.27, 0.45);
 
-  // ---- lo strofinaccio a quadri, piegato sul bordo del banco
+  // ---- lo strofinaccio a quadri, piegato davanti ai cartoni
   {
     const g = new RoundedBoxGeometry(0.2, 0.014, 0.3, 3, 0.006);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + 0.0025 * Math.sin(p.getX(i) * 40) * Math.sin(p.getZ(i) * 31));
     g.computeVertexNormals();
     const strofinaccio = ombreSi(new THREE.Mesh(inMetri(g), M.tovaglia));
-    strofinaccio.position.set(-0.63, BANCO_Y + 0.008, -0.22);
-    strofinaccio.rotation.y = -0.22;
+    strofinaccio.position.set(POSTI.strofinaccio[0], BANCO_Y + 0.008, POSTI.strofinaccio[1]);
+    strofinaccio.rotation.y = 0.1;
+    strofinaccio.name = 'strofinaccio';
     banco.add(strofinaccio);
-    ombraFissa(-0.63, -0.22, 0.2, 0.3);
+    ombraFissa(POSTI.strofinaccio[0], POSTI.strofinaccio[1], 0.2, 0.3);
   }
 
-  // ---- il tagliere con la brocca, in fondo a destra
+  // ---- il tagliere con la brocca, in fondo a sinistra
   magazzino.oggetto('tagliere').then((o) => {
     if (!o) return;
-    o.position.set(0.63, BANCO_Y, -0.58);
-    o.rotation.y = Math.PI / 2 - 0.08;
+    o.position.set(POSTI.tagliere[0], BANCO_Y, POSTI.tagliere[1]);
+    o.rotation.y = Math.PI / 2 + 0.04;
+    o.name = 'tagliere';
     banco.add(o);
-    ombraFissa(0.63, -0.58, 0.26, 0.4);
+    ombraFissa(POSTI.tagliere[0], POSTI.tagliere[1], 0.26, 0.4);
   });
   magazzino.oggetto('brocca').then((o) => {
     if (!o) return;
     o.scale.setScalar(0.58);
-    o.position.set(0.66, BANCO_Y + 0.04, -0.7);
+    o.position.set(POSTI.brocca[0], BANCO_Y + 0.041, POSTI.brocca[1]);
     o.rotation.y = 2.2;
+    o.name = 'brocca';
     banco.add(o);
   });
 
@@ -606,10 +689,11 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   lavagna.add(cornice, ardesia);
   scena.add(lavagna);
 
-  // ------------------------------------------------------------ il faro: «pizzica qui»
+  // ------------------------------------------------------------ il segno: «pizzica qui»
+  // un anello d'oro sdraiato attorno alla cosa da prendere: si capisce che è un invito, non un oggetto
   const faro = new THREE.Mesh(
-    new THREE.SphereGeometry(0.02, 16, 12),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.6, 0.5), transparent: true, opacity: 0.85, depthTest: false }),
+    new THREE.TorusGeometry(1, 0.035, 8, 64).rotateX(Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.25, 0.36), transparent: true, opacity: 0.85, depthWrite: false }),
   );
   faro.renderOrder = 9;
   faro.visible = false;
@@ -656,9 +740,9 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   function aggiorna(t) {
     fuoco.aggiorna(t);
     if (faro.visible) {
-      const p = 0.5 + 0.5 * Math.sin(t * 5.2);
-      faro.scale.setScalar(0.8 + 0.5 * p);
-      faro.material.opacity = 0.45 + 0.45 * p;
+      const p = 0.5 + 0.5 * Math.sin(t * 4.2);
+      faro.scale.setScalar((faro.userData.raggio || 0.03) * (0.94 + 0.12 * p));
+      faro.material.opacity = 0.35 + 0.5 * p;
     }
   }
 
@@ -676,8 +760,54 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
     if (gradino >= 5) lampada.castShadow = false;
   }
 
+  /**
+   * Le impronte delle cose ferme sul banco: servono alla fisica (i pezzi e le mani non ci
+   * passano dentro) e alla prova che controlla che niente tocchi niente.
+   * Tonde: { x, z, r, alto }. Squadrate: { x, z, mx, mz (mezzi lati), giro, alto }.
+   * `sopra`: sta appoggiata su quell'altra, e va bene così.
+   */
+  function impronte() {
+    const lista = [
+      { nome: 'pentola', tondo: true, x: POSTI.pentola[0], z: POSTI.pentola[1], r: PENTOLA.raggio, alto: PENTOLA.alta, pentola: true },
+      { nome: 'manici', x: POSTI.pentola[0], z: POSTI.pentola[1], mx: PENTOLA.manici, mz: 0.03, giro: PENTOLA.giro, alto: PENTOLA.alta, sopra: 'pentola' },
+      { nome: 'cartoni', x: POSTI.cartoni[0], z: POSTI.cartoni[1], mx: 0.183, mz: 0.183, giro: 0, alto: 0.172 },
+      { nome: 'tagliere', x: POSTI.tagliere[0], z: POSTI.tagliere[1], mx: 0.132, mz: 0.232, giro: 0, alto: 0.041 },
+      { nome: 'brocca', tondo: true, x: POSTI.brocca[0], z: POSTI.brocca[1], r: 0.059, alto: 0.21, sopra: 'tagliere' },
+      { nome: 'strofinaccio', x: POSTI.strofinaccio[0], z: POSTI.strofinaccio[1], mx: 0.118, mz: 0.162, giro: 0, alto: 0.02 },
+      { nome: 'soglia', x: 0, z: FACCIA_Z - 0.03, mx: 0.42, mz: 0.17, giro: 0, alto: FORNO.pianoY - BANCO_Y },
+      { nome: 'pala', tondo: true, x: POSTI.palaPiede.x, z: POSTI.palaPiede.z, r: 0.02, alto: 0, soloProva: true },
+    ];
+    ciotole.forEach((g, i) => {
+      if (g.visible) lista.push({ nome: `ciotola ${i + 1}`, tondo: true, x: g.position.x, z: g.position.z, r: CIOTOLA.raggio, alto: CIOTOLA.alta, ciotola: i });
+    });
+    if (campanello.visible) lista.push({ nome: 'campanello', tondo: true, x: POSTI.campanello[0], z: POSTI.campanello[1], r: 0.053, alto: 0.074 });
+    return lista;
+  }
+
+  /** Per la prova: ogni impronta con l'ingombro vero del suo oggetto (o null se non è ancora arrivato). */
+  function ingombri() {
+    const scatola = new THREE.Box3();
+    const veri = {
+      pentola: pentola.getObjectByName('pentola'), cartoni, soglia, campanello: campanello.visible ? campanello : null,
+      tagliere: banco.getObjectByName('tagliere'), brocca: banco.getObjectByName('brocca'), strofinaccio: banco.getObjectByName('strofinaccio'),
+    };
+    ciotole.forEach((g, i) => { veri[`ciotola ${i + 1}`] = g.visible && g.getObjectByName('ciotola') ? g : null; });
+    veri.manici = veri.pentola;
+    scena.updateMatrixWorld(true);
+    return impronte().map((im) => {
+      const o = veri[im.nome];
+      let vero = null;
+      if (o) {
+        scatola.setFromObject(o, true); // vertice per vertice: un oggetto girato non si gonfia
+        vero = [scatola.min.x, scatola.min.z, scatola.max.x, scatola.max.z, scatola.max.y - BANCO_Y];
+      }
+      return { ...im, vero };
+    });
+  }
+
   return {
     scena, materiali: M, aggiorna, alleggerisci, luceFuoco: fuoco.luce, lampada, fuoco,
+    colata, impronte, ingombri, altoCiotola,
     /** Dopo che la scheda grafica è stata persa e ridata: la luce d'ambiente va rifatta. */
     riaccendi() {
       scena.environment = null;

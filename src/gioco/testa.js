@@ -68,7 +68,7 @@ export class Testa {
     this._daCentrare = true;
     // senza sensori: uno sguardo fisso verso il banco, che si può spostare
     this.imbardata = 0;
-    this.beccheggio = -0.52;
+    this.beccheggio = -0.58; // abbastanza in basso da vedere le ciotole davanti, senza perdere la bocca del forno
     this._storia = []; // { t, q } per sapere dov'era la testa quando la fotocamera ha scattato
     this._suSensore = (e) => this._leggi(e);
     this.perno = oggetto.position.clone().sub(COLLO); // il collo: da qui in su gira tutto
