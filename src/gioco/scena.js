@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BANCO_Y, CENTRO, FORNO } from './logica.js';
+import { BANCO_Y, CENTRO, FORNO, FUOCO } from './logica.js';
 import { telaFarina, telaFuliggine, telaOmbra, teleSugo, trama, tramaRilievo, creaRumore } from './trame.js';
 import { inMetri } from './materiali.js';
 import { creaFuoco } from './fuoco.js';
@@ -24,7 +24,7 @@ export const POSTI = {
   pentola: [-0.36, -0.5],
   // tre a destra in fila, due a sinistra davanti alla pentola: la quinta serve solo alla 4 Stagioni
   ciotole: [[0.335, -0.36], [0.335, -0.53], [0.335, -0.19], [-0.42, -0.3], [-0.3, -0.17]],
-  campanello: [0.19, -0.17],
+  campanello: [0.236, -0.104], // fuori dalla strada del piatto della pala, che sul banco passa largo ±17,5 cm
   cartoni: [0.614, -0.613],
   tagliere: [-0.66, -0.56],
   brocca: [-0.68, -0.69],
@@ -307,7 +307,7 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
 
   const fuoco = creaFuoco(magazzino, { ombre: ombre > 0 ? Math.max(512, ombre / 2) : 0 });
   // in fondo al centro: davanti, a destra e a sinistra, c'è posto per due pizze
-  fuoco.gruppo.position.set(0, y0, -1.74);
+  fuoco.gruppo.position.set(FUOCO.x, y0, FUOCO.z);
   fuoco.faro.position.set(0, 0.27, 0.06);
   fuoco.faro.target.position.set(0, -0.16, 1.5); // verso il banco, attraverso la bocca
   forno.add(fuoco.gruppo);

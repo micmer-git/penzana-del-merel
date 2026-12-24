@@ -21,7 +21,7 @@ import {
   stendi, stesaCompleta, progressoStesa, raggioVerso, raggioMedio, votoStesa,
   misuraSugo, votoSugo, sugoIn, SUGO_MINIMO, SUGO_PIENO, MESTOLO_ML, VERSA_ML_S,
   sullaPizza, votoCondimento,
-  zPala, riferimentoPala, posaPala, nelPiatto, dalPiatto, creaCorsa, passoCorsa, postoLibero, adagia,
+  zPala, riferimentoPala, posaPala, nelPiatto, dalPiatto, adagiaSul, creaCorsa, passoCorsa, postoLibero, adagia,
   cuociLati, avvisoCottura, votoCotturaLati, statoCottura, votoFinale, fascia,
 } from './logica.js';
 import { Pizza, preparaPizzaCotta } from './pizza.js';
@@ -163,6 +163,23 @@ export class Partita {
     this.avviso.visible = false;
     testa.add(this.avviso);
     this._senzaMani = 0;
+
+    // il forno che chiama, davanti agli occhi: chi sta stendendo non guarda né la lavagna né le comande
+    const tela2 = document.createElement('canvas');
+    tela2.width = 768;
+    tela2.height = 96;
+    const tr2 = new THREE.CanvasTexture(tela2);
+    tr2.colorSpace = THREE.SRGBColorSpace;
+    this._richiamoTela = { ctx: tela2.getContext('2d'), trama: tr2 };
+    this.richiamo = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.36, 0.045),
+      new THREE.MeshBasicMaterial({ map: tr2, transparent: true, depthTest: false, toneMapped: false }),
+    );
+    this.richiamo.position.set(0, 0.17, -0.7);
+    this.richiamo.renderOrder = 20;
+    this.richiamo.visible = false;
+    testa.add(this.richiamo);
+    this._richiamoFino = 0;
   }
 
   // ---------------------------------------------------------------- com'era prima: una pizza sola
@@ -192,7 +209,7 @@ export class Partita {
 
   _palaFerma() {
     return {
-      mano: -1, carico: null, corsa: null, lasciata: null, torna: false,
+      mano: -1, carico: null, corsa: null, lasciata: null, daMano: false, torna: false, dx: 0,
       x: 0, z: CENTRO.z, giro: 0, avanti: CENTRO.z, alza: 0, presa: 0, raccoglie: false,
       hx: 0, hy: BANCO_Y + 0.2, hz: -0.3, zRif: -0.3, aperta: 0, persa: 0,
       scarto: { lato: 0, avanti: 0 }, da: { p: new THREE.Vector3(), q: new THREE.Quaternion() },
@@ -202,6 +219,11 @@ export class Partita {
   /** Via una pizza dalla scena. */
   _buttaPizza(l) {
     if (!l || !l.pizza) return;
+    if (l.ombra) {
+      l.ombra.removeFromParent();
+      l.ombra.material.dispose(); // la geometria è di tutte le ombre, il materiale è suo
+      l.ombra = null;
+    }
     l.pizza.gruppo.removeFromParent();
     l.pizza.butta();
     l.pizza = null;
@@ -239,7 +261,7 @@ export class Partita {
     const da = Math.max(0, fattibili.indexOf(prima));
     this._coda = [prima, ...fattibili.slice(da + 1), ...fattibili.slice(0, da)].filter((id, i, tutti) => tutti.indexOf(id) === i);
     this._nComande = 0;
-    this._ultimoId = 0;
+    this._ultimoId = this._ultimoId || 0; // non riparte da capo: un foglietto di prima, ancora appeso, non si confonde col nuovo
     this.servizio = { fatte: 0, somma: 0 };
     this.manoMestolo = -1;
     this.mestoloMl = 0;
@@ -447,6 +469,7 @@ export class Partita {
         l.ombra.visible = l.stato === 'banco' || l.stato === 'forno';
       }
     }
+    if (this.richiamo.visible && t > this._richiamoFino) this.richiamo.visible = false;
     if (this.nota && this._notaFino && t > this._notaFino) {
       this.nota = null;
       this._notaFino = 0;
@@ -473,8 +496,16 @@ export class Partita {
     const aperte = this.lavori.filter((l) => l.stato !== 'servita').length;
     // col campanello la comanda dopo arriva subito
     _v.copy(s.campanello.position).setY(BANCO_Y + 0.06);
-    const suonato = t - this._tCampanello > 1.5 && this.mani.mani.some((mano, i) => !this.inMano[i] && this.pala.mano !== i && this.manoMestolo !== i
-      && mano.visibile && mano.evento === 'preso' && mano.pizzico.distanceTo(_v) < 0.1);
+    let sopra = false, pizzicato = false;
+    this.mani.mani.forEach((mano, i) => {
+      if (!mano.visibile || this.inMano[i] || this.pala.mano === i || this.manoMestolo === i) return;
+      // un colpo dall'alto (la mano vera scende di due dita dentro il campanello), o un pizzico sul pomello
+      if (mano.spinta > 0.02 && Math.hypot(mano.pizzico.x - _v.x, mano.pizzico.z - _v.z) < 0.075) sopra = true;
+      if (mano.evento === 'preso' && mano.pizzico.distanceTo(_v) < 0.14 && Math.hypot(mano.pizzico.x - _v.x, mano.pizzico.z - _v.z) < 0.075
+        && !(this._pezzoVicino(mano.pizzico) || this._dallaCiotola(mano.pizzico))) pizzicato = true; // non chi sta prendendo un pezzo lì accanto
+    });
+    const suonato = t - this._tCampanello > 0.8 && (pizzicato || (sopra && !this._sulCampanello));
+    this._sulCampanello = sopra;
     if (suonato) {
       this._tCampanello = t;
       this.suoni.campanello();
@@ -487,7 +518,7 @@ export class Partita {
     }
     // il banco è libero (e la pala non ci sta passando sopra): tocca alla prossima
     const P = this.pala;
-    const palaSulBanco = P.torna || (P.mano >= 0 && P.avanti > -0.74);
+    const palaSulBanco = P.torna || (P.mano >= 0 && (P.presa < 1 || P.avanti > -0.74));
     if (!this.banco && !palaSulBanco) {
       const l = this.lavori.find((x) => x.stato === 'attesa');
       if (l) this._mettiSulBanco(l);
@@ -497,6 +528,23 @@ export class Partita {
       const l = this.lavori[i];
       if (l.stato === 'servita' && !l.pizza && t - l.tServita > 5) this.lavori.splice(i, 1);
     }
+  }
+
+  /** Il forno chiama: il nome della pizza e cosa vuole, tre secondi davanti agli occhi. */
+  _richiama(l, avviso) {
+    const { ctx, trama } = this._richiamoTela;
+    ctx.clearRect(0, 0, 768, 96);
+    ctx.font = "600 46px Oswald, 'Arial Narrow', sans-serif";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = avviso === 'brucia' ? 'rgba(122,22,14,0.86)' : 'rgba(18,12,8,0.78)';
+    tondo(ctx, 4, 4, 760, 88, 44);
+    ctx.fillStyle = '#f1c15d';
+    ctx.fillText(`${l.ricetta.nome[this.lingua]} · ${this.T.avvisi[avviso]}`.toUpperCase(), 384, 50);
+    trama.needsUpdate = true;
+    this.richiamo.visible = true;
+    this._richiamoFino = this.t + 3;
+    l._tRichiamo = this.t;
   }
 
   /** Una riga d'oro sulla lavagna, per qualche secondo. */
@@ -893,13 +941,15 @@ export class Partita {
       }
       return true;
     };
-    for (let k = 0; k < 9 && !passa(posa); k++) {
-      // la stessa mano, ma più dritta: il piatto torna verso il centro della bocca
-      const giro = posa.giro * 0.78;
-      if (posa.dentro > 0) posa = { ...posa, giro, x: posa.dentro * Math.sin(giro), z: FORNO.pernoZ - posa.dentro * Math.cos(giro) };
-      else posa = { ...posa, giro, x: posa.x * 0.78 };
+    if (passa(posa)) return posa;
+    // la stessa mano, ma più dritta: il minimo che passa, cercato a metà e metà (dritta del tutto passa sempre)
+    let no = 0, si = 1;
+    for (let k = 0; k < 11; k++) {
+      const m = (no + si) / 2;
+      if (passa(posaPala(P.hx, P.hz, P.zRif, m))) si = m;
+      else no = m;
     }
-    return posa;
+    return posaPala(P.hx, P.hz, P.zRif, si);
   }
 
   /** Mette la pala (l'oggetto) dove dice lo stato `P`: punta a `yPunta`, giro e pendenza. */
@@ -910,19 +960,18 @@ export class Partita {
     esitoP.set(P.x, yPunta + Math.max(0, Math.sin(pende)) * LAMA.punta, P.z);
   }
 
-  /** Una pizza ferma (sul banco o nel forno) col piatto che le passa sotto: si solleva da una parte. */
+  /** Una pizza ferma (sul banco o nel forno) col piatto che le passa sotto: sta in bilico, poi si corica. */
   _adagia(l, piano, yPunta, pende, P = this.pala) {
     const r = this._raggio(l);
-    const { lato, avanti } = nelPiatto(P, l.cx, l.cz);
     const g = l.pizza.gruppo;
-    const sotto = Math.abs(lato) < LAMA.mezza + r * 0.5 ? LAMA.punta - (avanti - r) : 0;
-    const a = adagia(sotto, r, Math.max(0.004, yPunta + 0.0065 - piano), pende);
+    const a = adagiaSul(P, l.cx, l.cz, r, Math.max(0.004, yPunta + 0.0065 - piano), pende);
     g.position.set(l.cx, piano + 0.002 + a.su, l.cz);
-    // il bordo verso il manico sale per primo: si gira attorno all'asse di traverso al piatto
-    _q.setFromAxisAngle(_u.set(-Math.cos(P.giro), 0, -Math.sin(P.giro)), a.piega);
+    // il disco sta sul piano che sale di (gx, gz): la sua normale, e poi il suo giro
+    _q.setFromUnitVectors(SU, _u.set(-a.gx, 1, -a.gz).normalize());
     _p.setFromAxisAngle(SU, l.giroY);
     g.quaternion.copy(_q).multiply(_p);
-    return { lato, avanti, r, sotto, sopra: a.sopra };
+    a.r = r;
+    return a;
   }
 
   /** Una pizza ferma nel forno senza pala intorno. */
@@ -942,6 +991,27 @@ export class Partita {
     g.quaternion.copy(pala.quaternion).multiply(_p);
   }
 
+  /** La pizza pronta sul banco sale sulla pala: il piatto scende davanti a lei e le scivola sotto. */
+  _carica(b, giaInMano) {
+    const { pala } = this.stanza;
+    const P = this.pala;
+    this._raccogli(b);
+    b.stato = 'pala';
+    b.cx = CENTRO.x;
+    b.cz = CENTRO.z;
+    b.rel = 0;
+    P.carico = b;
+    P.raccoglie = true;
+    P.daMano = giaInMano; // dalla mano il piatto prima arretra alla sua quota, poi scende: sotto c'è la pizza
+    P.presa = 0;
+    P.corsa = creaCorsa(CENTRO.z, true);
+    P.scarto.lato = P.scarto.avanti = 0;
+    P.da.p.copy(pala.position);
+    P.da.q.copy(pala.quaternion);
+    this.banco = null;
+    this._lavagnaChiave = '';
+  }
+
   _pala(t, dt) {
     const { pala } = this.stanza;
     const P = this.pala;
@@ -958,44 +1028,40 @@ export class Partita {
       if (i < 0) return;
       const mano = mani[i];
       Object.assign(P, {
-        mano: i, zRif: riferimentoPala(mano.pizzico.z), presa: 0, aperta: 0, persa: 0, alza: 0, lasciata: null,
+        mano: i, zRif: riferimentoPala(mano.pizzico.z), presa: 0, aperta: 0, persa: 0, alza: 0, lasciata: null, dx: 0,
         hx: mano.pizzico.x, hy: mano.pizzico.y, hz: mano.pizzico.z, carico: null, corsa: null, raccoglie: false,
       });
       P.da.p.copy(pala.position);
       P.da.q.copy(pala.quaternion);
       this.suoni.tocco();
+      // la pizza pronta sale subito sulla pala, se in forno c'è un posto per lei
       const b = this.banco;
-      if (b && b.fase === 'inforna') {
-        // la pizza pronta sale sulla pala: il piatto le scivola sotto dal davanti
-        this._raccogli(b);
-        b.stato = 'pala';
-        b.cx = CENTRO.x;
-        b.cz = CENTRO.z;
-        b.rel = 0;
-        P.carico = b;
-        P.raccoglie = true;
-        P.corsa = creaCorsa(CENTRO.z, true);
-        P.scarto.lato = P.scarto.avanti = 0;
-        this.banco = null;
-        this._lavagnaChiave = '';
-      }
+      if (b && b.fase === 'inforna' && this.forno.some((x) => !x)) this._carica(b, false);
       return;
     }
 
     // ---- la mano che la tiene
     let mano = mani[P.mano];
     if (!mano.visibile) {
-      // la mano è uscita di vista: se l'altra c'è, la pala passa a lei
+      // la mano è uscita di vista: la pala resta dov'è, e passa all'altra solo se quella stringe sul manico
+      // (succede anche quando la fotocamera scambia una mano per l'altra)
       const altra = mani[1 - P.mano];
       P.persa += dt;
-      if (altra.visibile && P.persa > 0.8 && !this.inMano[1 - P.mano] && this.manoMestolo !== 1 - P.mano) {
+      // «sul manico»: a una spanna da dove lo teneva la mano di prima
+      const sulManico = Math.hypot(altra.pizzico.x - P.dx - P.hx, altra.pizzico.y - P.hy, altra.pizzico.z - P.hz) < 0.16;
+      if (altra.visibile && altra.pizzicoAttivo && sulManico && P.persa > 0.3 && !this.inMano[1 - P.mano] && this.manoMestolo !== 1 - P.mano) {
+        // la prende dov'è: il piatto non salta, riparte da lì
+        P.zRif += altra.pizzico.z - P.hz;
+        P.hz = altra.pizzico.z;
+        P.dx = altra.pizzico.x - P.hx;
+        mani[P.mano].presa = null;
         P.mano = 1 - P.mano;
         mano = altra;
       }
     } else P.persa = 0;
     if (mano.visibile) {
       const k = Math.min(1, dt * 9);
-      P.hx += (mano.pizzico.x - P.hx) * k;
+      P.hx += (mano.pizzico.x - P.dx - P.hx) * k;
       P.hy += (mano.pizzico.y - P.hy) * k;
       P.hz += (mano.pizzico.z - P.hz) * k;
     }
@@ -1007,17 +1073,17 @@ export class Partita {
 
     // ---- le pizze ferme nel forno: quella sotto il piatto si solleva, le altre si scavalcano
     let scavalca = 0;
-    let sotto = null;
+    const sotto = [];
     const rCarico = P.carico ? this._raggio(P.carico) : 0;
     for (const l of this.forno) {
       if (!l) continue;
       const r = this._raggio(l);
-      const dove = nelPiatto(P, l.cx, l.cz);
-      const tocca = dalPiatto(dove) < r + 0.012;
-      const vicine = P.carico && Math.hypot(P.x - l.cx, P.z - l.cz) < r + rCarico + 0.02;
-      const dritta = Math.abs(dove.lato) < 0.12;
-      if (l === P.lasciata || (!P.carico && dritta && tocca)) sotto = l; // le va (o le è appena andata) sotto
-      else if (tocca || vicine) scavalca = 1;
+      const dal = dalPiatto(nelPiatto(P, l.cx, l.cz));
+      if (P.carico) {
+        // con una pizza sul piatto, quelle ferme si scavalcano (cominciando a salire due dita prima)
+        if (dal < r + 0.02 || Math.hypot(P.x - l.cx, P.z - l.cz) < r + rCarico + 0.03) scavalca = 1;
+      } else if (dal < r) sotto.push(l); // il piatto vuoto le va sotto, da qualunque parte arrivi
+      else if (l === P.lasciata) P.lasciata = null; // le è uscito da sotto: la prossima volta la riprende
     }
     P.alza += (scavalca * SCAVALCA - P.alza) * Math.min(1, dt * 9);
     const yPunta = FORNO.pianoY + PUNTA_SU + P.alza;
@@ -1037,10 +1103,11 @@ export class Partita {
         // 1: scende piatta davanti alla pizza; 2: le scivola sotto
         const giu = morbido(0, 0.42, k), sottoK = morbido(0.42, 0.72, k);
         _w.set(CENTRO.x, yBanco, CENTRO.z + 0.445 - 0.435 * sottoK);
-        pala.position.lerpVectors(P.da.p, _w, giu);
+        pala.position.lerpVectors(P.da.p, _w, P.daMano ? morbido(0, 0.3, k) : giu);
+        if (P.daMano) pala.position.y = P.da.p.y + (yBanco - P.da.p.y) * morbido(0.26, 0.42, k);
         pala.quaternion.slerpQuaternions(P.da.q, IDENTITA, giu);
         // finché è per aria la pizza non si muove; poi si solleva da una parte man mano che il piatto entra
-        if (giu >= 1) this._adagia(l, BANCO_Y, yBanco, 0, { x: pala.position.x, z: pala.position.z, giro: 0 });
+        if (giu >= 1) this._adagia(l, BANCO_Y, yBanco - 0.0005, 0, { x: pala.position.x, z: pala.position.z, giro: 0 });
         P.scarto.avanti = 0.01;
       } else {
         // 3: su, alla quota a cui viaggia, verso dove la vuole la mano
@@ -1063,18 +1130,16 @@ export class Partita {
       pala.quaternion.copy(_q);
     }
 
-    // ---- la pizza che sta andando sotto (o da cui il piatto se ne sta andando)
-    if (sotto) {
-      const m = this._adagia(sotto, FORNO.pianoY, yPunta, pende);
-      if (sotto === P.lasciata) {
-        if (m.sotto <= 0.005) P.lasciata = null; // il piatto è uscito da sotto: la prossima volta la riprende
-      } else if (!P.carico && !arriva && m.avanti <= LAMA.punta - m.r + 0.01 && m.avanti > m.r - LAMA.coda - 0.03) {
-        // la punta è arrivata al bordo lontano: è tutta sul piatto, ripresa
-        this.forno[sotto.posto] = null;
-        sotto.posto = -1;
-        sotto.stato = 'pala';
-        sotto.rel = sotto.giroY + P.giro;
-        P.carico = sotto;
+    // ---- le pizze col piatto sotto: stanno in bilico; quella a cui la punta arriva al bordo lontano è ripresa
+    // (mentre la pala arriva dal muro il piatto non è ancora lì: restano posate)
+    if (!arriva) for (const l of sotto) {
+      const m = this._adagia(l, FORNO.pianoY, yPunta, pende);
+      if (!P.carico && l !== P.lasciata && m.avanti <= LAMA.punta - m.r + 0.01 && m.avanti > m.r - LAMA.coda - 0.03 && Math.abs(m.lato) < 0.12) {
+        this.forno[l.posto] = null;
+        l.posto = -1;
+        l.stato = 'pala';
+        l.rel = l.giroY + P.giro;
+        P.carico = l;
         P.corsa = creaCorsa(P.avanti, false);
         P.scarto.lato = m.lato;
         P.scarto.avanti = m.avanti;
@@ -1094,7 +1159,16 @@ export class Partita {
       const evento = passoCorsa(P.corsa, P.avanti);
       if (evento === 'deposta') this._deponi(l);
       else if (evento === 'fuori' && (!this.passe || this.passe.libero)) this._servi(l);
+      else if (evento === 'fuori') this._avvisa(this.T.cartoneVia, 2); // il cartone di prima sta partendo: resta sulla pala un momento
       else if (P.corsa.fresca && P.corsa.min < FORNO.depositoDa && postoLibero(this.forno, P.x, P.z) < 0) this._avvisa(this.T.fornoPieno);
+    }
+
+    // ---- vuota e in mano, tornata sopra il banco dove aspetta una pizza pronta: la carica
+    const pronta = this.banco;
+    if (!P.carico && !arriva && !P.lasciata && pronta && pronta.fase === 'inforna' && this.forno.some((x) => !x)
+      && P.avanti > -0.5 && Math.abs(P.x - CENTRO.x) < 0.1 && mano.visibile && mano.pizzicoAttivo) {
+      this._carica(pronta, true);
+      return;
     }
 
     // ---- a mani aperte, vuota e fuori dal forno, torna alla parete
@@ -1127,10 +1201,12 @@ export class Partita {
   _deponi(l) {
     const P = this.pala;
     const i = postoLibero(this.forno, P.x, P.z);
-    if (i < 0) {
-      // forno pieno: resta sulla pala, e la corsa ricomincia
+    // il posto sotto il piatto: se c'è già una pizza non la si lascia lì sopra
+    const sotto = Math.hypot(P.x - POSTI_FORNO[0].x, P.z - POSTI_FORNO[0].z) <= Math.hypot(P.x - POSTI_FORNO[1].x, P.z - POSTI_FORNO[1].z) ? 0 : 1;
+    if (i < 0 || this.forno[sotto]) {
+      // resta sulla pala, e la corsa ricomincia
       P.corsa = creaCorsa(P.avanti, P.corsa.fresca);
-      this._avvisa(this.T.fornoPieno);
+      this._avvisa(i < 0 ? this.T.fornoPieno : this.T.postoPreso);
       return;
     }
     const g = l.pizza.gruppo;
@@ -1175,8 +1251,15 @@ export class Partita {
       const avviso = avvisoCottura(l.lati, l.giri);
       if (avviso !== l.avviso) {
         l.avviso = avviso;
-        if (avviso) this.suoni.avviso(avviso);
+        if (avviso) {
+          this.suoni.avviso(avviso);
+          this._richiama(l, avviso);
+        }
         this._lavagnaChiave = '';
+      } else if (avviso === 'brucia' && t - (l._tRichiamo || 0) > 6) {
+        // sta bruciando e nessuno la toglie: lo ripete
+        this.suoni.avviso(avviso);
+        this._richiama(l, avviso);
       }
       if (avviso === 'brucia') this.effetti?.fumo(l.pizza.gruppo.position.x, FORNO.pianoY + 0.03, l.pizza.gruppo.position.z, 1, dt);
     };
@@ -1327,7 +1410,7 @@ export class Partita {
     if (!this.comande) return;
     const T = this.T;
     const zona = [COTTURA.cotta / COTTURA.bruciata, COTTURA.giustaFino / COTTURA.bruciata];
-    const lista = this.lavori.slice(0, APERTE).map((l) => {
+    const lista = this.lavori.map((l) => {
       const inForno = l.stato === 'forno' || (l.stato === 'pala' && l.tForno > 0);
       return {
         id: l.id, tavolo: l.tavolo, nome: l.ricetta.nome[this.lingua], pomodoro: !l.ricetta.bianca,
@@ -1540,7 +1623,12 @@ export class Partita {
     for (const segno of this.segni) segno.removeFromParent();
     for (const mano of this.mani.mani) mano.presa = null;
     this.mani.suolo = null;
-    this.avviso.removeFromParent();
+    for (const m of [this.avviso, this.richiamo]) {
+      m.removeFromParent();
+      m.geometry.dispose();
+      m.material.map?.dispose();
+      m.material.dispose();
+    }
     this.comande?.butta();
     this.effetti?.butta();
     this.passe?.butta();

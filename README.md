@@ -151,7 +151,10 @@ src/gioco/
   ingredienti.js     # i tredici condimenti: forme, varianti, cottura
   trame-ingredienti.js # le loro tele (colore, rilievo, ruvido)
   trame.js           # le tele disegnate a macchina: impasto, pomodoro, farina, brace
-  partita.js         # i cinque passi, le comande una dopo l'altra
+  partita.js         # le comande in coda, il banco, la pala, i due posti del forno, il servizio
+  comande.js         # i foglietti delle comande appesi alla barra, a sinistra della lavagna
+  passe.js           # il cartone dove finisce la pizza sfornata: si chiude, parte, ne arriva un altro
+  effetti.js         # farina, vapore, fumo, faville: un solo disegno per tutte le particelle
   avvio.js pagina.js # il ciclo di gioco; i permessi e i tasti della pagina
 scripts/
   materiali-mani.mjs # scarica e prepara superfici, oggetti, luce e mani
@@ -163,20 +166,38 @@ public/mani-in-pasta/
   forno.jpg                      # la copertina, fotografata dal gioco
 ```
 
-- `npm test` — le regole (stesa, pomodoro, condimenti, cottura sui due lati, pala), la fisica
-  dei pezzi e i conti delle mani.
-- `npm run build && node scripts/prova-mani-in-pasta.mjs --foto <cartella>` — gioca una pizza
-  intera in un Chrome senza finestra e fotografa ogni passo e il visore (`--vicino` aggiunge
-  le stesse scene da vicino, per giudicare la resa). Controlla anche che **niente passi
-  attraverso niente**: i pezzi non scendono sotto il banco né dentro l'impasto, la mano si
-  ferma sopra la pizza, e gli oggetti sul banco non si toccano (le impronte dichiarate in
-  `scena.js` sono confrontate con gli ingombri veri).
+- `npm test` — le regole (stesa, pomodoro, condimenti, cottura sui due lati, la pala che fa
+  perno nella bocca, i due posti del forno, la pizza in bilico sul piatto), la fisica dei pezzi
+  e i conti delle mani (le pose a lunghezze fisse, la presa sui manici).
+- `npm run build && node scripts/prova-mani-in-pasta.mjs --foto <cartella>` — gioca un servizio
+  in un Chrome senza finestra (due pizze in forno insieme, una girata e sfornata nel cartone) e
+  fotografa ogni passo e il visore (`--vicino` aggiunge le stesse scene da vicino, per giudicare
+  la resa). Controlla anche che **niente passi attraverso niente**: i pezzi non scendono sotto
+  il banco né dentro l'impasto, la mano si ferma sopra la pizza, gli oggetti sul banco non si
+  toccano (le impronte dichiarate in `scena.js` sono confrontate con gli ingombri veri), e a
+  ogni passo si misura di quanto il piatto della pala entra in una pizza, nel banco, nella
+  soglia o nei piedritti della bocca (deve restare 0).
   `--fotocamera mani.y4m` prova anche il riconoscimento vero su un video;
   `--copertina public/mani-in-pasta/forno.jpg` rifà la copertina.
-- **Dieci pizze, tutte del menù** (`RICETTE` in `logica.js`, coi nomi presi da `src/data/menu.js`):
-  il campanello a fine pizza chiama la comanda dopo. Il pomodoro è un liquido vero (si versa,
-  cola, si ferma contro il cornicione, si allarga col dorso del mestolo), i condimenti cadono
-  e si accavallano, il forno cuoce prima il lato del fuoco e la pizza va girata.
+- **Undici pizze, tutte del menù** (`RICETTE` e `SERVIZIO` in `logica.js`, coi nomi presi da
+  `src/data/menu.js`). Il pomodoro è un liquido vero (si versa, cola, si ferma contro il
+  cornicione, si allarga col dorso del mestolo), i condimenti cadono e si accavallano.
+- **Un servizio, non una pizza alla volta.** Le comande arrivano nel tempo (fino a tre aperte;
+  il campanello chiama subito la prossima) e stanno appese a sinistra della lavagna, ognuna col
+  suo passo e la sua cottura. Sul banco si lavora una pizza; nel forno ce ne stanno due, a
+  destra e a sinistra, col fuoco in fondo: la metà che lo guarda cuoce il 30% più in fretta
+  (`SBILANCIO`), e la pizza si gira riprendendola e rimettendola giù. Tirata fuori dalla bocca
+  va nel cartone del passe. I tempi sono in `COTTURA` (cotta a 45 s, giusta fino a 80, bruciata
+  a 125).
+- **La pala è una leva.** Dentro il forno il manico fa perno nella bocca (`posaPala`): la mano a
+  sinistra manda il piatto a destra; la punta si ferma davanti alla brace e a un dito dal muro
+  della volta. La pizza col piatto sotto è un disco rigido in bilico fra il piano e il piatto,
+  da qualunque parte arrivi, e passato il bordo sotto il suo mezzo si corica (`adagiaSul`): la
+  faccia del piatto non la supera mai, e un test lo conta di punta, di sbieco e di fianco.
+- **Le mani si disegnano in pose pulite**, non giuntura per giuntura dal sensore (`mani-ossa.js`):
+  falangi a lunghezza fissa, poche misure robuste (dove sta il palmo, come è girato, quanto è
+  chiusa) che miscelano mano aperta, piatta, pizzico e pugno. Con un attrezzo in mano la partita
+  scrive `mano.presa` e la mano si stringe sul manico, dove sta il manico.
 - **I condimenti sono modellati dal codice**, non scansionati (`ingredienti.js`: quindici tipi, tre o
   quattro varianti l'uno, 150-350 triangoli, con la forma e il colore che cambiano cuocendo): di
   mozzarella strappata, fette di salame o foglie di basilico scansionate con licenza libera non

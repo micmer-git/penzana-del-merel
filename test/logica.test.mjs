@@ -8,7 +8,7 @@ import {
   sullaPizza, votoCondimento,
   COTTURA, livelloCottura, statoCottura, votoCottura, votoCotturaLati, SBILANCIO,
   zPala, riferimentoPala, creaCorsa, passoCorsa, cuociLati, avvisoCottura, postoLibero, posaPala, nelPiatto, adagia,
-  dalPiatto, CUNEO, POSTI_FORNO, LAMA, FORNO, CENTRO,
+  dalPiatto, adagiaSul, CUNEO, POSTI_FORNO, FUOCO, VOLTA, LAMA, FORNO, CENTRO,
   votoFinale, fascia, R_INIZIO, R_PIZZA, R_MASSIMO, SETTORI, RICETTE, NEL_MENU, SERVIZIO,
 } from '../src/gioco/logica.js';
 
@@ -228,7 +228,7 @@ test('pala: dove la prendi è il banco, il braccio teso arriva in fondo al forno
     assert.ok(zPala(rif - 0.27, rif) < FORNO.depositoDa - 0.15, 'il braccio teso deve arrivare in fondo');
     assert.ok(zPala(rif + 0.02, rif) > -0.52, 'tornando dove l’hai presa la pizza è servita');
   }
-  assert.ok(zPala(-5) >= -1.38);
+  assert.ok(zPala(-5) >= -1.4);
 });
 
 test('la corsa sulla pala: una pizza cruda resta nel forno solo se spinta in fondo e poi lasciata', () => {
@@ -307,7 +307,7 @@ test('il forno: girandola a metà cuoce pari, senza girarla un lato resta indiet
   assert.ok(pronta > 0 && brucia - pronta > 30, `pronta a ${pronta.toFixed(0)} s, brucia a ${brucia.toFixed(0)} s`);
 });
 
-test('i due posti del forno: la pala arriva a uno senza passare sopra il mezzo dell’altro, e non tocca i piedritti', () => {
+test('i due posti del forno: la pala arriva a uno senza passare sull’altro, e non tocca i piedritti', () => {
   assert.equal(postoLibero([null, null], 0.2, -1.3), 0);
   assert.equal(postoLibero([null, null], -0.2, -1.3), 1);
   assert.equal(postoLibero([{}, null], 0.2, -1.3), 1, 'occupato quello vicino, va nell’altro');
@@ -317,7 +317,7 @@ test('i due posti del forno: la pala arriva a uno senza passare sopra il mezzo d
   for (const [posto, altro] of [[destra, sinistra], [sinistra, destra]]) {
     // la mano che porta il piatto su quel posto: si cerca, come fa chi gioca guardando la pala
     let meglio = null;
-    for (let x = -0.3; x <= 0.3; x += 0.005) for (let z = -0.72; z <= -0.3; z += 0.005) {
+    for (let x = -0.34; x <= 0.34; x += 0.005) for (let z = -0.72; z <= -0.3; z += 0.005) {
       const q = posaPala(x, z, -0.3);
       const d = Math.hypot(q.x - posto.x, q.z - posto.z);
       if (!meglio || d < meglio.d) meglio = { d, x, z };
@@ -330,14 +330,38 @@ test('i due posti del forno: la pala arriva a uno senza passare sopra il mezzo d
       const q = posaPala(meglio.x * k, -0.3 + (meglio.z + 0.3) * k, -0.3);
       // la pizza dell'altro posto, vista dal piatto: deve restare fuori dal suo rettangolo
       const p = nelPiatto(q, altro.x, altro.z);
-      // al più le sfiora l'orlo (e lì la partita fa scavalcare il piatto): mai sopra il suo mezzo
-      assert.ok(dalPiatto(p) > 0.14, `a ${Math.round(k * 100)}% della spinta il piatto passa sull’altra pizza (a ${(dalPiatto(p) * 100).toFixed(1)} cm dal suo centro)`);
+      // passa a più di due dita dall'orlo di una pizza da 33 cm: lì la partita non fa nemmeno scavalcare il piatto
+      assert.ok(dalPiatto(p) > R_PIZZA + 0.02, `a ${Math.round(k * 100)}% della spinta il piatto passa sull’altra pizza (a ${(dalPiatto(p) * 100).toFixed(1)} cm dal suo centro)`);
       // gli angoli del piatto dentro lo spessore della bocca (da z −0.80 a −0.96, larga ±0.27)
       const s = Math.sin(q.giro), c = Math.cos(q.giro);
       for (const [lato, avanti] of [[-LAMA.mezza, LAMA.punta], [LAMA.mezza, LAMA.punta], [-LAMA.mezza, -LAMA.coda], [LAMA.mezza, -LAMA.coda]]) {
         const x = q.x + lato * c + avanti * s, z = q.z + lato * s - avanti * c;
         if (z < FORNO.boccaZ && z > FORNO.boccaZ - 0.16) assert.ok(Math.abs(x) < 0.27, `a ${Math.round(k * 100)}% un angolo del piatto entra nel piedritto (x ${x.toFixed(3)}, z ${z.toFixed(3)})`);
       }
+    }
+  }
+  // il piatto non entra nella brace, da nessuna parte lo si spinga; e una pizza sul piatto non tocca i ciocchi
+  for (let x = -0.4; x <= 0.4; x += 0.02) for (let z = -0.3; z >= -0.8; z -= 0.01) {
+    const q = posaPala(x, z, -0.3);
+    const s = Math.sin(q.giro), c = Math.cos(q.giro);
+    for (const lato of [-LAMA.mezza, 0, LAMA.mezza]) {
+      const px = q.x + lato * c + LAMA.punta * s, pz = q.z + lato * s - LAMA.punta * c;
+      assert.ok(Math.hypot(px - FUOCO.x, pz - FUOCO.z) >= 0.3 - 1e-9, `mano (${x.toFixed(2)}, ${z.toFixed(2)}): la punta è nella brace`);
+      assert.ok(pz > -0.96 || Math.hypot(px, pz - VOLTA.z) <= 0.62 - 0.01, `mano (${x.toFixed(2)}, ${z.toFixed(2)}): la punta è nel muro della volta`);
+    }
+    assert.ok(Math.hypot(q.x - FUOCO.x, q.z - FUOCO.z) >= 0.3 + R_MASSIMO, `mano (${x.toFixed(2)}, ${z.toFixed(2)}): la pizza sul piatto è nella brace`);
+  }
+  for (const posto of POSTI_FORNO) assert.ok(Math.hypot(posto.x - FUOCO.x, posto.z - FUOCO.z) >= 0.3 + R_MASSIMO + 0.02, 'una pizza al suo posto, stesa al massimo, non tocca la brace');
+  // mezzo millimetro di mano non fa mai saltare il piatto: nemmeno sfiorando la brace, dove il fermo si scioglie
+  for (let z = -0.3; z >= -0.75; z -= 0.01) {
+    let prima = null;
+    for (let x = -0.4; x <= 0.4; x += 0.0005) {
+      const q = posaPala(x, z, -0.3);
+      if (prima) {
+        const passo = Math.hypot(q.x - prima.x, q.z - prima.z) + LAMA.punta * Math.abs(q.giro - prima.giro);
+        assert.ok(passo < 0.012, `mano (${x.toFixed(4)}, ${z.toFixed(2)}): la punta salta di ${(passo * 1000).toFixed(1)} mm`);
+      }
+      prima = q;
     }
   }
   // la pala è continua dove comincia a far perno: niente scatto entrando nella bocca
@@ -378,6 +402,58 @@ test('la pizza col piatto sotto: sta in bilico, poi si corica, e il piatto non l
       prima = a;
     }
     assert.equal(prima.sopra, 1);
+  }
+});
+
+test('la pizza col piatto sotto, da qualunque parte arrivi: il piatto non la attraversa, lei non affonda e non scatta', () => {
+  const alto = 0.0135;
+  for (const r of [0.15, R_PIZZA, R_MASSIMO]) for (const pende of [0, 0.05, 0.1]) for (const giro of [0, 0.35, -0.7]) {
+    const s = Math.sin(giro), c = Math.cos(giro), tp = Math.tan(pende);
+    // il piatto passa sulla pizza (ferma in 0, 0) di punta, di sbieco e di fianco, più o meno centrato
+    for (const dir of [0, 0.5, 1, 1.5, -0.8]) for (const fuoriAsse of [-0.16, -0.06, 0, 0.1]) {
+      let prima = null;
+      for (let t = -0.6; t <= 0.25; t += 0.002) {
+        const px = Math.sin(dir) * t + Math.cos(dir) * fuoriAsse, pz = -Math.cos(dir) * t + Math.sin(dir) * fuoriAsse;
+        const a = adagiaSul({ x: px, z: pz, giro }, 0, 0, r, alto, pende);
+        const dove = `r ${r}, pende ${pende}, giro ${giro}, da ${dir}, fuori asse ${fuoriAsse}, a ${t.toFixed(3)}`;
+        const ripida = Math.hypot(a.gx, a.gz);
+        assert.ok(a.su - ripida * r >= -1e-9, `il bordo basso della pizza affonda nel piano (${dove})`);
+        if (a.sd >= r) {
+          assert.equal(a.su, 0, `il piatto non la tocca e lei si alza (${dove})`);
+          prima = a;
+          continue;
+        }
+        // la faccia del piatto, dove sta sotto il disco, non lo supera
+        const cu = Math.min(1, Math.max(0, (r - a.sd) / CUNEO)), cuneo = cu * cu * (3 - 2 * cu);
+        for (let i = 0; i <= 10; i++) for (let j = 0; j <= 14; j++) {
+          const l = -LAMA.mezza + (i / 10) * 2 * LAMA.mezza, av = -LAMA.coda + (j / 14) * (LAMA.punta + LAMA.coda);
+          const wx = px + l * c + av * s, wz = pz + l * s - av * c;
+          if (Math.hypot(wx, wz) > r) continue;
+          const faccia = (alto + tp * (LAMA.punta - av)) * cuneo;
+          assert.ok(a.su + a.gx * wx + a.gz * wz >= faccia - 1e-7, `il piatto entra nella pizza di ${((faccia - a.su - a.gx * wx - a.gz * wz) * 1000).toFixed(2)} mm (${dove})`);
+        }
+        // coricata: sta sul piatto, con la sua pendenza
+        if (a.sopra >= 1) {
+          // (se sporge oltre la punta di un piatto che pende, il suo bordo tocca il piano e la tiene un filo più su)
+          const sulPiatto = alto + tp * (LAMA.punta - a.avanti);
+          assert.ok(Math.abs(a.su - Math.max(sulPiatto, tp * r)) < 1e-9, `coricata non sta sulla faccia del piatto (${dove})`);
+          assert.ok(Math.abs(ripida - tp) < 1e-9, `coricata non ha la pendenza del piatto (${dove})`);
+        }
+        // due millimetri di corsa non la fanno scattare
+        if (prima && a.avanti > -0.05) {
+          const passo = Math.abs(a.su - prima.su) + r * Math.hypot(a.gx - prima.gx, a.gz - prima.gz);
+          assert.ok(passo < 0.008, `scatta di ${(passo * 1000).toFixed(1)} mm in 2 mm di corsa (${dove})`);
+        }
+        prima = a;
+      }
+    }
+  }
+  // di punta e centrata è la regola del bilico di prima: stessa quota, stessa pendenza
+  for (const pende of [0, 0.06]) for (let sotto = 0.002; sotto < 0.3; sotto += 0.004) {
+    const r = R_PIZZA;
+    const a = adagiaSul({ x: 0, z: r + LAMA.punta - sotto, giro: 0 }, 0, 0, r, alto, pende);
+    const v = adagia(sotto, r, alto, pende);
+    assert.ok(Math.abs(a.su - v.su) < 0.004, `di punta, sotto di ${(sotto * 100).toFixed(1)} cm: ${(a.su * 1000).toFixed(1)} mm contro ${(v.su * 1000).toFixed(1)}`);
   }
 });
 

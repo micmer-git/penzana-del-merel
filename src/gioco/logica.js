@@ -447,10 +447,17 @@ export const FORNO = {
 
 /**
  * I due posti del forno: uno a destra e uno a sinistra della bocca, col fuoco in
- * fondo al centro. La pala, entrando di sbieco, arriva a una pizza passando al più
- * sull'orlo dell'altra: lì il piatto la scavalca (partita.js), non la attraversa.
+ * fondo al centro. La pala, entrando di sbieco, arriva a una pizza senza passare
+ * sull'altra (lo conta un test); se ci passa perché entra storta, il piatto la
+ * scavalca (partita.js), non la attraversa.
  */
-export const POSTI_FORNO = [{ x: 0.26, z: -1.3 }, { x: -0.26, z: -1.3 }];
+export const POSTI_FORNO = [{ x: 0.3, z: -1.26 }, { x: -0.3, z: -1.26 }];
+/** Il fuoco, in fondo al centro: il letto di brace è largo 60 cm, e il piatto della pala non ci entra. */
+export const FUOCO = { x: 0, z: -1.74, raggio: 0.34, sfiora: 0.04 };
+/** Di quanto gira al massimo la pala che fa perno nella bocca. */
+export const GIRO_PALA = 0.72;
+/** La volta, in pianta: un cerchio. Il piatto si ferma a un dito dal muro. */
+export const VOLTA = { z: -1.42, raggio: 0.605 };
 /** Il piatto della pala: mezza larghezza, quanto sporge avanti e dietro il suo centro. */
 export const LAMA = { mezza: 0.175, punta: 0.245, coda: 0.185 };
 
@@ -496,19 +503,40 @@ export function riferimentoPala(zPresa) {
  * sinistra manda il piatto a destra, come una pala vera. `giro` è l'angolo del
  * piatto (0 = dritto verso il fondo, positivo = verso destra).
  */
-export function posaPala(xMano, zMano, zRiferimento) {
+export function posaPala(xMano, zMano, zRiferimento, dritta = 0) {
   const avanti = zPala(zMano, zRiferimento);
   const perno = FORNO.pernoZ;
+  const storta = 1 - limita(dritta, 0, 1); // `dritta` la riporta verso il mezzo della bocca (1 = dritta del tutto)
   if (avanti >= perno) {
     // avvicinandosi alla bocca si stringe al centro: ai lati ci sono i piedritti
     const t = limita((avanti - -0.62) / (perno - -0.62), 0, 1);
     const largo = 0.16 * (1 - t * t * (3 - 2 * t));
-    const x = limita(xMano * 0.6, -largo, largo);
-    return { x, z: avanti, giro: limita(Math.atan2(x - xMano, Math.max(0.25, zMano - avanti)), -0.62, 0.62), dentro: 0 };
+    const x = limita(xMano * 0.6, -largo, largo) * storta;
+    return { x, z: avanti, giro: limita(Math.atan2(x - xMano, Math.max(0.25, zMano - avanti)), -GIRO_PALA, GIRO_PALA) * storta, dentro: 0 };
   }
-  const lungo = perno - avanti;
-  const giro = limita(Math.atan2(-xMano, Math.max(0.25, zMano - perno)), -0.62, 0.62);
-  return { x: lungo * Math.sin(giro), z: perno - lungo * Math.cos(giro), giro, dentro: lungo };
+  let lungo = perno - avanti;
+  const giro = limita(Math.atan2(-xMano, Math.max(0.25, zMano - perno)), -GIRO_PALA, GIRO_PALA) * storta;
+  const s = Math.sin(giro), c = Math.cos(giro);
+  // la punta (il mezzo e i due angoli) si ferma davanti alla brace (dritta in fondo c'è il fuoco,
+  // i posti sono ai lati) e contro il muro della volta
+  for (const lato of [-LAMA.mezza, 0, LAMA.mezza]) {
+    const px = LAMA.punta * s + lato * c, pz = perno - LAMA.punta * c + lato * s; // la punta con la pala tutta fuori
+    let wx = px - FUOCO.x, wz = pz - FUOCO.z;
+    let b = wx * s - wz * c;
+    // quanto passa di fianco alla brace: se la sfiora il fermo si scioglie in un dito e mezzo, non di colpo
+    const fianco = Math.sqrt(Math.max(0, wx * wx + wz * wz - b * b));
+    if (fianco < FUOCO.raggio) {
+      const fermo = Math.max(0, -b - Math.sqrt(FUOCO.raggio * FUOCO.raggio - fianco * fianco));
+      const k = limita((fianco - (FUOCO.raggio - FUOCO.sfiora)) / FUOCO.sfiora, 0, 1);
+      if (fermo < lungo) lungo = fermo + (lungo - fermo) * k * k * (3 - 2 * k);
+    }
+    wz = pz - VOLTA.z;
+    wx = px;
+    b = wx * s - wz * c;
+    const disc = b * b - (wx * wx + wz * wz - VOLTA.raggio * VOLTA.raggio);
+    if (disc > 0) lungo = Math.min(lungo, Math.max(0, -b + Math.sqrt(disc)));
+  }
+  return { x: lungo * s, z: perno - lungo * c, giro, dentro: lungo };
 }
 
 /** Un punto (x, z) del mondo visto dal piatto della pala: `lato` di fianco, `avanti` verso la punta. */
@@ -639,6 +667,91 @@ export function adagia(sotto, r, alto, pende = 0, massimo = 0.2) {
   m = Math.min(m, Math.tan(massimo));
   return { su: y0 + m * r, piega: Math.atan(m), sopra };
 }
+
+/**
+ * Lo stesso bilico, ma col piatto che arriva da qualunque parte (di punta, di
+ * sbieco, di fianco). `piatto`: { x, z, giro }; (cx, cz, r): la pizza ferma.
+ * Torna il piano su cui sta il disco: `su` (quota del centro sopra il piano
+ * d'appoggio), `gx` e `gz` (di quanto sale per metro verso +x e +z), più dove sta
+ * la pizza vista dal piatto (`lato`, `avanti`) e `sopra` (0 in bilico, 1 coricata).
+ *
+ * In bilico il disco tocca il piano col bordo opposto al piatto e si appoggia al
+ * punto del piatto più vicino al suo centro; coricato prende il piano del piatto.
+ * Poi si controlla punto per punto che la faccia del piatto, dove sta sotto il
+ * disco, non lo superi: se succede (piatto che pende, entrando di fianco) il disco
+ * sale di quel che serve. Così non lo attraversa mai.
+ */
+export function adagiaSul(piatto, cx, cz, r, alto, pende = 0, massimo = 0.2) {
+  const s = Math.sin(piatto.giro), c = Math.cos(piatto.giro);
+  const dx = cx - piatto.x, dz = cz - piatto.z;
+  const lato = dx * c + dz * s, avanti = dx * s - dz * c;
+  // il punto del piatto più vicino al centro della pizza, nel riferimento del piatto
+  const pl = limita(lato, -LAMA.mezza, LAMA.mezza), pa = limita(avanti, -LAMA.coda, LAMA.punta);
+  const fuori = Math.hypot(lato - pl, avanti - pa);
+  const dentro = Math.min(LAMA.punta - avanti, LAMA.mezza - lato, LAMA.mezza + lato, avanti + LAMA.coda);
+  const sd = fuori > 0 ? fuori : -dentro; // distanza con segno del centro dal piatto: negativa se gli sta sopra
+  const esito = { su: 0, gx: 0, gz: 0, sopra: 0, lato, avanti, sd };
+  if (sd >= r) return esito;
+  const tp = Math.tan(pende);
+  const faccia = (a) => alto + tp * (LAMA.punta - a); // la faccia del piatto sale verso la coda
+  const sotto = r - sd, corda = r + sd;
+  const cu = limita(sotto / CUNEO, 0, 1), cuneo = cu * cu * (3 - 2 * cu);
+  // coricata: il piano del piatto
+  const Hc = faccia(avanti), Gca = -tp;
+  let k = limita((SFUMA - sd) / (2 * SFUMA), 0, 1);
+  k = k * k * (3 - 2 * k);
+  // in bilico: sale dal centro verso il piatto (verso il suo interno, così girando attorno a un
+  // angolo la pendenza ruota piano e non di scatto) e si appoggia al punto del piatto più vicino
+  const ql = limita(lato, -LAMA.mezza + SFUMA, LAMA.mezza - SFUMA), qa = limita(avanti, -LAMA.coda + SFUMA, LAMA.punta - SFUMA);
+  const verso = Math.hypot(ql - lato, qa - avanti);
+  const ul = verso > 1e-9 ? (ql - lato) / verso : 0, ua = verso > 1e-9 ? (qa - avanti) / verso : -1;
+  const appoggio = pa;
+  const h = faccia(appoggio) * cuneo;
+  const m = Math.min(Math.tan(massimo), Math.max(h / Math.max(corda, 1e-4), (h + Math.max(0, -tp * ua) * sotto) / (2 * r)));
+  let H = m * r + (Hc - m * r) * k;
+  // di fianco il disco prende anche la pendenza del bordo su cui sale (il piatto pende verso la punta)
+  const Gb = m * ua - tp * cuneo * ul * ul;
+  const Gl = m * ul * (1 - k), Ga = Gb + (Gca - Gb) * k;
+  // il bordo più basso non affonda nel piano
+  H = Math.max(H, Math.hypot(Gl, Ga) * r);
+  // e la faccia del piatto, dove sta sotto il disco, non lo supera. Faccia e disco sono due piani:
+  // la differenza è massima in un vertice della zona comune (angoli del piatto dentro il disco,
+  // incroci fra i bordi del piatto e l'orlo, il punto dell'orlo più avanti lungo la pendenza)
+  const fl = -Gl, fa = -cuneo * tp - Ga;
+  const f0 = cuneo * (alto + tp * LAMA.punta) - H + Gl * lato + Ga * avanti;
+  let manca = 0;
+  const prova = (l, a) => {
+    if (l < -LAMA.mezza - 1e-9 || l > LAMA.mezza + 1e-9 || a < -LAMA.coda - 1e-9 || a > LAMA.punta + 1e-9) return;
+    if (Math.hypot(l - lato, a - avanti) > r + 1e-9) return;
+    manca = Math.max(manca, f0 + fl * l + fa * a);
+  };
+  for (const l of [-LAMA.mezza, LAMA.mezza]) {
+    for (const a of [-LAMA.coda, LAMA.punta]) prova(l, a);
+    const q = r * r - (l - lato) * (l - lato);
+    if (q >= 0) {
+      prova(l, avanti + Math.sqrt(q));
+      prova(l, avanti - Math.sqrt(q));
+    }
+  }
+  for (const a of [-LAMA.coda, LAMA.punta]) {
+    const q = r * r - (a - avanti) * (a - avanti);
+    if (q >= 0) {
+      prova(lato + Math.sqrt(q), a);
+      prova(lato - Math.sqrt(q), a);
+    }
+  }
+  const nf = Math.hypot(fl, fa);
+  if (nf > 1e-12) prova(lato + (r * fl) / nf, avanti + (r * fa) / nf);
+  H += manca;
+  esito.su = H;
+  // dal riferimento del piatto al mondo: «lato» è (c, s), «avanti» è (s, −c)
+  esito.gx = Gl * c + Ga * s;
+  esito.gz = Gl * s - Ga * c;
+  esito.sopra = k;
+  return esito;
+}
+/** Entro quanto dal bordo del piatto la pizza passa dal bilico al coricata. */
+const SFUMA = 0.03;
 
 // ---------------------------------------------------------------- voto finale
 
