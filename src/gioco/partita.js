@@ -209,7 +209,7 @@ export class Partita {
 
   _palaFerma() {
     return {
-      mano: -1, carico: null, corsa: null, lasciata: null, daMano: false, torna: false,
+      mano: -1, carico: null, corsa: null, lasciata: null, daMano: false, torna: false, dx: 0, dz: 0, pende: 0,
       x: 0, z: CENTRO.z, giro: 0, avanti: CENTRO.z, alza: 0, presa: 0, raccoglie: false,
       hx: 0, hy: BANCO_Y + 0.2, hz: -0.3, zRif: -0.3, aperta: 0, persa: 0,
       scarto: { lato: 0, avanti: 0 }, da: { p: new THREE.Vector3(), q: new THREE.Quaternion() },
@@ -1033,7 +1033,7 @@ export class Partita {
       if (i < 0) return;
       const mano = mani[i];
       Object.assign(P, {
-        mano: i, zRif: riferimentoPala(mano.pizzico.z), presa: 0, aperta: 0, persa: 0, alza: 0, lasciata: null,
+        mano: i, zRif: riferimentoPala(mano.pizzico.z), presa: 0, aperta: 0, persa: 0, alza: 0, lasciata: null, dx: 0, dz: 0,
         hx: mano.pizzico.x, hy: mano.pizzico.y, hz: mano.pizzico.z, carico: null, corsa: null, raccoglie: false,
       });
       P.da.p.copy(pala.position);
@@ -1052,21 +1052,19 @@ export class Partita {
       // (succede anche quando la fotocamera scambia una mano per l'altra)
       const altra = mani[1 - P.mano];
       P.persa += dt;
-      // «sul manico»: a una spanna dalla retta che va dal piatto a dove lo teneva la mano di prima
-      _v.set(P.hx - P.x, P.hy - (FORNO.pianoY + PUNTA_SU + P.alza), P.hz - P.z).normalize();
-      _w.set(altra.pizzico.x - P.x, altra.pizzico.y - (FORNO.pianoY + PUNTA_SU + P.alza), altra.pizzico.z - P.z);
+      // «sul manico»: a una spanna dalla retta che va dal piatto a dove lo teneva la mano di prima,
+      // e non più di due palmi più avanti o più indietro
+      const yPiatto = FORNO.pianoY + PUNTA_SU + P.alza;
+      _v.set(P.hx - P.x, P.hy - yPiatto, P.hz - P.z);
+      const finoAllaMano = _v.length() || 1;
+      _v.divideScalar(finoAllaMano);
+      _w.set(altra.pizzico.x - P.x, altra.pizzico.y - yPiatto, altra.pizzico.z - P.z);
       const lungoIlManico = _w.dot(_v);
-      const sulManico = lungoIlManico > 0.08 && lungoIlManico < 1.3 && _w.addScaledVector(_v, -lungoIlManico).length() < 0.14;
+      const sulManico = Math.abs(lungoIlManico - finoAllaMano) < 0.2 && _w.addScaledVector(_v, -lungoIlManico).length() < 0.14;
       if (altra.visibile && altra.pizzicoAttivo && sulManico && P.persa > 0.3 && !this.inMano[1 - P.mano] && this.manoMestolo !== 1 - P.mano) {
-        // la prende dov'è: la corsa riparte da lì, e il piatto scivola dolce dove lo vuole la mano nuova
-        P.zRif += altra.pizzico.z - P.hz;
-        P.hx = altra.pizzico.x;
-        P.hy = altra.pizzico.y;
-        P.hz = altra.pizzico.z;
-        P.presa = 0;
-        P.raccoglie = false;
-        P.da.p.copy(pala.position);
-        P.da.q.copy(pala.quaternion);
+        // la prende dov'è: il piatto non si muove, e da lì segue la mano nuova
+        P.dx = altra.pizzico.x - P.hx;
+        P.dz = altra.pizzico.z - P.hz;
         mani[P.mano].presa = null;
         P.mano = 1 - P.mano;
         mano = altra;
@@ -1075,9 +1073,9 @@ export class Partita {
     } else P.persa = 0;
     if (mano.visibile) {
       const k = Math.min(1, dt * 9);
-      P.hx += (mano.pizzico.x - P.hx) * k;
+      P.hx += (mano.pizzico.x - P.dx - P.hx) * k;
       P.hy += (mano.pizzico.y - P.hy) * k;
-      P.hz += (mano.pizzico.z - P.hz) * k;
+      P.hz += (mano.pizzico.z - P.dz - P.hz) * k;
     }
     const posa = this._posaPala(P);
     P.x = posa.x;
@@ -1088,25 +1086,42 @@ export class Partita {
     // ---- le pizze ferme nel forno: quella sotto il piatto si solleva, le altre si scavalcano
     let scavalca = 0;
     const sotto = [];
-    const rCarico = P.carico ? this._raggio(P.carico) : 0;
+    const arriva = P.presa < 1; // sta ancora volando dal muro alla mano
     for (const l of this.forno) {
       if (!l) continue;
       const r = this._raggio(l);
-      const dal = dalPiatto(nelPiatto(P, l.cx, l.cz));
-      if (P.carico) {
-        // con una pizza sul piatto, quelle ferme si scavalcano (cominciando a salire due dita prima)
-        if (dal < r + 0.02 || Math.hypot(P.x - l.cx, P.z - l.cz) < r + rCarico + 0.03) scavalca = 1;
-      } else if (dal < r) sotto.push(l); // il piatto vuoto le va sotto, da qualunque parte arrivi
-      else if (l === P.lasciata) P.lasciata = null; // le è uscito da sotto: la prossima volta la riprende
+      const dove = nelPiatto(P, l.cx, l.cz);
+      const dal = dalPiatto(dove);
+      if (l === P.lasciata) {
+        // il piatto le sta uscendo da sotto; uscito, la prossima volta la riprende
+        if (dal < r) sotto.push(l);
+        else P.lasciata = null;
+        l.sottoPala = null;
+        continue;
+      }
+      if (dal >= r + 0.05) {
+        l.sottoPala = null; // l'ha passata
+        continue;
+      }
+      if (!l.sottoPala) {
+        // primo contatto. Le va sotto il piatto vuoto che arriva basso, di punta o col bordo vicino alla punta;
+        // con una pizza sopra, ancora alto da uno scavalco, col bordo verso il manico (che sale), o se sta
+        // ancora arrivando dal muro e le atterrerebbe addosso, la scavalca
+        const bordo = PUNTA_SU + 0.0065 + Math.tan(P.pende) * (LAMA.punta - limita(dove.avanti, -LAMA.coda, LAMA.punta));
+        l.sottoPala = P.carico || arriva || P.alza > 0.002 || bordo > 0.022 ? 'sopra' : 'sotto';
+      }
+      if (l.sottoPala === 'sopra') scavalca = 1;
+      else if (dal < r) sotto.push(l);
     }
-    P.alza += (scavalca * SCAVALCA - P.alza) * Math.min(1, dt * 9);
+    // su in fretta (la pizza è lì), giù con calma
+    P.alza += (scavalca * SCAVALCA - P.alza) * Math.min(1, dt * (scavalca ? 22 : 9));
     const yPunta = FORNO.pianoY + PUNTA_SU + P.alza;
     // il manico passa per la mano: la pala pende di conseguenza, con la punta che resta giù
     const lontana = Math.max(0.3, Math.hypot(P.hx - P.x, P.hz - P.z) + LAMA.punta);
     const pende = limita(Math.atan2(P.hy - yPunta, lontana), 0, 0.1); // mai con la coda più bassa della punta: sotto c'è la soglia
+    P.pende = pende;
 
     // ---- l'arrivo: dalla parete alla mano. Con una pizza pronta sul banco, prima le va sotto
-    const arriva = P.presa < 1;
     if (arriva) P.presa = Math.min(1, P.presa + dt / (P.raccoglie ? 0.85 : 0.4));
     const morbido = (a, b, x) => scalino(a, b, x);
     if (arriva && P.raccoglie) {
@@ -1151,6 +1166,7 @@ export class Partita {
       if (!P.carico && l !== P.lasciata && m.avanti <= LAMA.punta - m.r + 0.01 && m.avanti > m.r - LAMA.coda - 0.03 && Math.abs(m.lato) < 0.12) {
         this.forno[l.posto] = null;
         l.posto = -1;
+        l.sottoPala = null;
         l.stato = 'pala';
         l.rel = l.giroY + P.giro;
         P.carico = l;

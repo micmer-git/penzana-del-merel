@@ -178,6 +178,9 @@ public/mani-in-pasta/
   ogni passo si misura di quanto il piatto della pala entra in una pizza, nel banco, nella
   soglia o nei piedritti della bocca (deve restare 0).
   `--fotocamera mani.y4m` prova anche il riconoscimento vero su un video;
+  `--caso 9000 [--seme 3]` aggiunge novemila passi di mani che fanno di tutto a caso col forno
+  acceso (prendono e lasciano la pala, infornano, riprendono, sfornano, suonano, spariscono) e
+  a ogni passo controlla che non ci siano stati impossibili né compenetrazioni;
   `--copertina public/mani-in-pasta/forno.jpg` rifà la copertina.
 - **Undici pizze, tutte del menù** (`RICETTE` e `SERVIZIO` in `logica.js`, coi nomi presi da
   `src/data/menu.js`). Il pomodoro è un liquido vero (si versa, cola, si ferma contro il
@@ -193,7 +196,10 @@ public/mani-in-pasta/
   sinistra manda il piatto a destra; la punta si ferma davanti alla brace e a un dito dal muro
   della volta. La pizza col piatto sotto è un disco rigido in bilico fra il piano e il piatto,
   da qualunque parte arrivi, e passato il bordo sotto il suo mezzo si corica (`adagiaSul`): la
-  faccia del piatto non la supera mai, e un test lo conta di punta, di sbieco e di fianco.
+  faccia del piatto non la supera mai, e un test lo conta di punta, di sbieco e di fianco. Al
+  primo contatto si decide se il piatto le va sotto (vuoto, basso, di punta) o la scavalca (con
+  una pizza sopra, col bordo alto verso il manico, o arrivando dal muro), e resta deciso finché
+  non l'ha passata.
 - **Le mani si disegnano in pose pulite**, non giuntura per giuntura dal sensore (`mani-ossa.js`):
   falangi a lunghezza fissa, poche misure robuste (dove sta il palmo, come è girato, quanto è
   chiusa) che miscelano mano aperta, piatta, pizzico e pugno. Con un attrezzo in mano la partita

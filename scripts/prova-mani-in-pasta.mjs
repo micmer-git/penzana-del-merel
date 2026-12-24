@@ -2,7 +2,10 @@
 // finestra, gioca una pizza intera con due mani finte e controlla che ogni passo
 // arrivi in fondo. Poi fotografa il visore a due occhi.
 //
-//   npm run build && node scripts/prova-mani-in-pasta.mjs [--foto cartella [--vicino]] [--url http://...] [--copertina file.jpg]
+//   npm run build && node scripts/prova-mani-in-pasta.mjs [--foto cartella [--vicino]] [--url http://...] [--copertina file.jpg] [--caso 6000 [--seme 3]]
+//
+// --caso N  dopo la partita guidata, N passi di mani che fanno di tutto a caso col forno acceso:
+//           a ogni passo si controlla che non ci siano stati impossibili né compenetrazioni.
 //
 // --copertina rifà la fotografia che sta in testa alla pagina (public/mani-in-pasta/forno.jpg):
 // la pizza in forno, senza cartelli e senza mani.
@@ -566,7 +569,7 @@ try {
     g.mani.finta(1, null);
     P.pizzico(0, qui, 1);
     P.passi(20);
-    const tornata = { mano: p.pala.mano, carico: p.pala.carico === l, mossa: Math.hypot(p.pala.x - era.x, p.pala.z - era.z), zRif: Math.abs(p.pala.zRif - era.zRif) };
+    const tornata = { mano: p.pala.mano, carico: p.pala.carico === l, mossa: Math.hypot(p.pala.x - era.x, p.pala.z - era.z), zRif: Math.abs(p.pala.zRif - era.zRif) + Math.abs(p.pala.dx) + Math.abs(p.pala.dz) };
     // e un palmo più indietro lungo il manico: la prende lo stesso, e la pizza non parte
     const piu = [qui[0] - p.pala.x, 0, qui[2] - p.pala.z];
     const quanto = Math.hypot(piu[0], piu[2]) || 1;
@@ -578,7 +581,7 @@ try {
     g.mani.finta(1, null);
     P.pizzico(0, qui, 1);
     P.passi(45);
-    const infine = { mano: p.pala.mano, carico: p.pala.carico === l, zRif: Math.abs(p.pala.zRif - era.zRif), presa: p.pala.presa };
+    const infine = { mano: p.pala.mano, carico: p.pala.carico === l, zRif: Math.abs(p.pala.zRif - era.zRif) + Math.abs(p.pala.dx) + Math.abs(p.pala.dz), presa: p.pala.presa };
     P.peggio.tappa = 'la seconda: dal banco alla bocca';
     P.vai(0, P.manoA(-0.86), 1, 1.0);
     // sopra il posto di destra c'è già la Margherita: il piatto la scavalca, e lì non la lascia
@@ -950,6 +953,203 @@ try {
     const visti = banco.ingombri.filter((o) => o.vero).length;
     controlla('gli oggetti veri stanno nelle loro impronte', larghi.length === 0 && visti >= 9, larghi.join('; ') || `${visti} oggetti misurati`);
     await foto(pagina, '7b-quattro-stagioni');
+    controlla('nessun errore in pagina', errori.length === 0, errori.slice(0, 3).join(' | '));
+    await pagina.close();
+  }
+
+  // ------------------------------------------------------------ a caso: mani che fanno di tutto
+  const passiACaso = Number(arg('caso') || 0);
+  if (passiACaso > 0) {
+    const seme = Number(arg('seme') || 1);
+    console.log(`A caso: ${passiACaso} passi di mani che fanno di tutto col forno acceso (seme ${seme})`);
+    const { pagina, errori } = await apri('?prova');
+    const esito = await pagina.evaluate(async (N, seme) => {
+      const g = window.__manipasta, p = g.partita;
+      await g.magazzino.tutto();
+      g.disegna = false;
+      p.nuova('margherita');
+      const dt = 1 / 30;
+      let s = seme >>> 0;
+      const caso = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+      const fra = (a, b) => a + (b - a) * caso();
+      const pala = g.stanza.pala;
+      const v = pala.position.clone();
+      const guai = [];
+      const conta = { pronte: 0, caricate: 0, infornate: 0, riprese: 0, servite: 0, rifiuti: 0, cambiMano: 0 };
+      const peggio = { buca: 0, affonda: -1, piedritti: 0, brace: 9, dove: '', sopra: 9, doveSopra: '' };
+      let passo = 0;
+      const finito = (o) => [o.position.x, o.position.y, o.position.z, o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w].every(Number.isFinite);
+      const buca = (l) => {
+        const gr = l.pizza.gruppo, imp = l.pizza.impasto;
+        pala.updateMatrixWorld(true);
+        gr.updateMatrixWorld(true);
+        const inv = pala.matrixWorld.clone().invert();
+        const r = imp.raggi.reduce((a, b) => a + b, 0) / imp.raggi.length;
+        let m = 0;
+        for (let a = 0; a < 24; a++) for (const k of [0, 0.3, 0.6, 0.85]) {
+          v.set(Math.cos(a * 0.2618) * r * k, 0, Math.sin(a * 0.2618) * r * k).applyMatrix4(gr.matrixWorld).applyMatrix4(inv);
+          if (Math.abs(v.x) < 0.17 && v.z > -0.24 && v.z < 0.18) m = Math.max(m, Math.min(0.006 - v.y, v.y + 0.012 + 0.004));
+        }
+        return m;
+      };
+      const stati = new Map();
+      let manoPrima = -1;
+      const controllo = () => {
+        const P = p.pala;
+        if (!finito(pala)) guai.push(`${passo}: la pala non ha più un posto`);
+        p.forno.forEach((l, i) => { if (l && (l.stato !== 'forno' || l.posto !== i)) guai.push(`${passo}: nel posto ${i} del forno c'è una pizza «${l.stato}» (posto ${l.posto})`); });
+        for (const l of p.lavori) if (l.stato === 'forno' && p.forno.indexOf(l) < 0) guai.push(`${passo}: una pizza «in forno» non sta in nessun posto`);
+        const sulBanco = p.lavori.filter((l) => l.stato === 'banco'), sullaPala = p.lavori.filter((l) => l.stato === 'pala');
+        if (sulBanco.length > 1 || (sulBanco[0] || null) !== (p.banco || null)) guai.push(`${passo}: sul banco ${sulBanco.length} pizze, e la partita ne conosce ${p.banco ? 1 : 0}`);
+        if (sullaPala.length > 1 || (sullaPala[0] || null) !== (P.carico || null)) guai.push(`${passo}: sulla pala ${sullaPala.length} pizze, e la pala ne porta ${P.carico ? 1 : 0}`);
+        if (!!P.carico !== !!P.corsa) guai.push(`${passo}: carico e corsa non vanno in coppia`);
+        if (p.lavori.filter((l) => l.stato !== 'servita').length > 3) guai.push(`${passo}: più di tre comande aperte`);
+        for (const l of p.lavori) {
+          // (quella servita se ne va col suo cartone: non si guarda più)
+          if (l.pizza && l.stato !== 'servita' && (!finito(l.pizza.gruppo) || l.pizza.gruppo.position.y < 1.07 || l.pizza.gruppo.position.y > 1.75)) guai.push(`${passo}: la pizza ${l.ricetta.id} (${l.stato}) è a quota ${l.pizza.gruppo.position.y}`);
+          const prima = stati.get(l);
+          if (prima !== l.stato) {
+            if (prima === 'banco' && l.stato === 'pala') conta.caricate++;
+            if (prima === 'pala' && l.stato === 'forno') conta.infornate++;
+            if (prima === 'forno' && l.stato === 'pala') conta.riprese++;
+            if (l.stato === 'servita') conta.servite++;
+            stati.set(l, l.stato);
+          }
+        }
+        if (P.mano >= 0 && manoPrima >= 0 && P.mano !== manoPrima) conta.cambiMano++;
+        manoPrima = P.mano;
+        if (p.forno[0] && p.forno[1] && p.forno[0].pizza && p.forno[1].pizza) {
+          const a = p.forno[0].pizza.gruppo.position, b = p.forno[1].pizza.gruppo.position;
+          if (Math.hypot(a.x - b.x, a.z - b.z) < 0.3) guai.push(`${passo}: due pizze una sull'altra nel forno (${Math.hypot(a.x - b.x, a.z - b.z).toFixed(2)} m fra i centri)`);
+        }
+        if (P.mano >= 0 && (P.presa >= 1 || P.raccoglie)) {
+          for (const l of p.lavori) {
+            if (!l.pizza || l.stato === 'servita' || l.stato === 'attesa') continue;
+            const b = buca(l);
+            if (b > peggio.buca) Object.assign(peggio, { buca: b, dove: `passo ${passo}, ${l.ricetta.id} ${l.stato} in (${l.cx.toFixed(3)}, ${l.cz.toFixed(3)}) a quota ${(l.pizza.gruppo.position.y - 1.2).toFixed(4)}, ${l.sottoPala || 'libera'}${l === P.lasciata ? ', appena lasciata' : ''}; piatto (${P.x.toFixed(3)}, ${P.z.toFixed(3)}) giro ${P.giro.toFixed(2)} alto ${P.alza.toFixed(3)} pende ${P.pende.toFixed(3)} presa ${P.presa}${P.raccoglie ? ' raccoglie' : ''} mano ${P.mano} vista ${g.mani.mani[P.mano].visibile} raggio ${p._raggio(l).toFixed(4)} oggetto (${pala.position.x.toFixed(3)}, ${(pala.position.y - 1.2).toFixed(4)}, ${pala.position.z.toFixed(3)}) torna ${P.torna} t ${p.t.toFixed(2)} animazioni ${(p._animazioni || []).length}${P.carico ? ` porta ${P.carico.ricetta.id}` : ''}` });
+          }
+        }
+        if (P.mano >= 0 && P.presa >= 1) {
+          pala.updateMatrixWorld(true);
+          for (const [x, z] of [[-0.175, -0.245], [0.175, -0.245], [-0.175, 0.185], [0.175, 0.185], [0, -0.245], [0, 0]]) {
+            v.set(x, -0.004, z).applyMatrix4(pala.matrixWorld);
+            peggio.affonda = Math.max(peggio.affonda, (v.z < -0.66 && Math.abs(v.x) < 0.42 ? 1.2 : 1.08) - v.y);
+            if (x !== 0 || z !== 0) {
+              if (z > 0 || x !== 0) { if (v.z < -0.8 && v.z > -0.96) peggio.piedritti = Math.max(peggio.piedritti, Math.abs(v.x) - 0.27); }
+              if (z < 0) peggio.brace = Math.min(peggio.brace, Math.hypot(v.x, v.z + 1.74));
+            }
+          }
+        }
+        // la pizza sulla pala passa sopra quelle ferme nel forno: quando si accavallano di più di due dita, quanto è più su
+        if (P.carico && P.carico.pizza) {
+          const a = P.carico.pizza.gruppo.position;
+          for (const l of p.forno) {
+            if (!l || !l.pizza) continue;
+            const b = l.pizza.gruppo.position;
+            const accavalla = 0.165 * 2 - Math.hypot(a.x - b.x, a.z - b.z);
+            if (accavalla > 0.02 && a.y - b.y < peggio.sopra) Object.assign(peggio, { sopra: a.y - b.y, doveSopra: `passo ${passo}, accavallate di ${(accavalla * 100).toFixed(1)} cm` });
+          }
+        }
+        if (p.nota === p.T.postoPreso && !controllo.rifiuto) conta.rifiuti++;
+        controllo.rifiuto = p.nota === p.T.postoPreso;
+      };
+      const avanti = (d = dt) => { g.passo(d); passo++; controllo(); };
+      // quanto dista il pizzico dal palmo nella mano finta, aperta e chiusa
+      const scarto = {};
+      for (const chiusa of [0, 1]) {
+        for (const i of [0, 1]) g.mani.finta(i, { palmo: [0.2 * (i ? 1 : -1), 1.45, -0.25], chiusa });
+        for (let k = 0; k < 8; k++) avanti();
+        scarto[chiusa] = [0, 1].map((i) => g.mani.mani[i].pizzico.clone().sub(g.mani.mani[i].palmo).toArray());
+      }
+      const metti = (i, q, chiusa) => g.mani.finta(i, { palmo: q.map((x, k) => x - scarto[chiusa][i][k]), chiusa });
+      // la pizza sul banco arriva a «inforna» per la via breve (stesa, sugo e pezzi li prova la partita guidata)
+      const sbriga = (l) => {
+        const imp = l.pizza.impasto;
+        for (let i = 0; i < imp.raggi.length; i++) imp.raggi[i] = 0.165;
+        for (let i = 0; i < 6 && l.fase === 'stendi'; i++) avanti();
+        if (l.fase === 'sugo') {
+          for (let k = 0; k < 60; k++) l.pizza.versaSugo(0.125 * Math.sqrt(k / 60) * Math.cos(k * 2.39996), 0.125 * Math.sqrt(k / 60) * Math.sin(k * 2.39996), 1.5);
+          p._copertura = 1;
+          p._fase(l, 'condisci');
+        }
+        const c0 = l.pizza.gruppo.position;
+        let n = 0;
+        for (const c of l.ricetta.condimenti) {
+          for (const b of p.mondo.corpi.filter((k) => k.dati && k.dati.tipo === c.tipo).slice(0, c.pezzi)) {
+            const a = n * 2.39996, rr = 0.025 + 0.1 * Math.sqrt(((n * 7) % 19) / 19);
+            b.p[0] = c0.x + rr * Math.cos(a); b.p[2] = c0.z + rr * Math.sin(a); b.p[1] = 1.08 + 0.06 + 0.004 * n;
+            b.v[0] = b.v[1] = b.v[2] = 0; b.fermo = false; b.tFermo = 0;
+            n++;
+          }
+        }
+        for (let i = 0; i < 240 && l.fase === 'condisci'; i++) avanti(1 / 60);
+        if (l.fase === 'inforna') conta.pronte++;
+      };
+      const perno = -0.9;
+      const manoPer = (posto, quanto) => {
+        const lungo = Math.min(0.498, Math.hypot(posto.x, posto.z - perno)) * quanto;
+        const hz = p.pala.zRif + (perno - lungo + 0.42) / 3.1;
+        const giro = Math.atan2(posto.x, perno - posto.z) + fra(-0.12, 0.12);
+        return [-Math.tan(giro) * Math.max(0.25, hz - perno), 1.32 + fra(-0.04, 0.06), hz];
+      };
+      // ogni mano fa un tratto alla volta: da dove sta a un punto, in tot passi, aperta o chiusa (o nascosta)
+      const tratti = [null, null];
+      const dove = [[-0.2, 1.45, -0.25], [0.2, 1.45, -0.25]];
+      const nuovoTratto = (i) => {
+        const P = p.pala;
+        let a = dove[i].slice(), chiusa = 0, n = Math.round(fra(4, 28)), via = false;
+        const tiene = P.mano === i;
+        const c = caso();
+        if (tiene) {
+          chiusa = 1;
+          if (c < 0.42) a = manoPer(p.postiForno[caso() < 0.5 ? 0 : 1], fra(0.3, 1.06));
+          else if (c < 0.8) a = [fra(-0.03, 0.03), 1.32 + fra(-0.04, 0.06), P.zRif + (fra(-1.02, -0.4) + 0.42) / 3.1];
+          else if (c < 0.9) a = [fra(-0.35, 0.35), 1.32 + fra(-0.08, 0.12), P.zRif + fra(-0.36, 0.06)];
+          else if (c < 0.95) chiusa = 0; // apre la mano dov'è: vuota e fuori dal forno, la pala torna al muro
+          else via = true; // esce di vista per un po'
+        } else if (P.mano < 0 && !P.torna && i === 0 && c < 0.7) {
+          a = pala.userData.presa.toArray(); // va a prendere la pala
+          chiusa = 1;
+          n = 8;
+        } else if (c < 0.3) via = true;
+        else if (c < 0.42) {
+          const b = g.stanza.campanello.position; // un colpo sul campanello, dall'alto
+          a = [b.x, 1.08 + (dove[i][1] > 1.25 && Math.hypot(dove[i][0] - b.x, dove[i][2] - b.z) < 0.03 ? 0.04 : 0.3), b.z];
+        } else if (c < 0.6) {
+          const k = g.stanza.ciotole.filter((x) => x.visible); // un pizzico in una ciotola
+          const q = k[Math.floor(caso() * k.length)] || g.stanza.campanello;
+          a = [q.position.x + fra(-0.03, 0.03), 1.08 + 0.05, q.position.z + fra(-0.03, 0.03)];
+          chiusa = caso() < 0.6 ? 1 : 0;
+        } else if (c < 0.8 && P.mano >= 0) {
+          a = [P.hx + fra(-0.1, 0.1), P.hy + fra(-0.05, 0.05), P.hz + fra(-0.1, 0.15)]; // stringe vicino al manico
+          chiusa = 1;
+        } else a = [fra(-0.5, 0.5), 1.08 + fra(0.02, 0.35), fra(-0.75, -0.08)]; // dove capita, sul banco
+        tratti[i] = { da: dove[i].slice(), a, n, k: 0, chiusa, via };
+      };
+      while (passo < N) {
+        const l = p.banco;
+        if (l && l.fase !== 'inforna' && l.pizza) sbriga(l);
+        for (const i of [0, 1]) {
+          if (!tratti[i] || tratti[i].k >= tratti[i].n) nuovoTratto(i);
+          const t = tratti[i];
+          t.k++;
+          if (t.via) g.mani.finta(i, null);
+          else {
+            const f = t.k / t.n;
+            dove[i] = t.da.map((x, k) => x + (t.a[k] - x) * f);
+            metti(i, dove[i], t.chiusa);
+          }
+        }
+        avanti();
+      }
+      return { guai: guai.slice(0, 6), quanti: guai.length, conta, peggio, secondi: Math.round(p.t), aperte: p.lavori.map((x) => `${x.ricetta.id}:${x.stato}`).join(' ') };
+    }, passiACaso, seme);
+    const m = esito.peggio;
+    controlla('nessuno stato impossibile', esito.quanti === 0, esito.guai.join(' | ') || `${esito.secondi} s di gioco; ${JSON.stringify(esito.conta)}`);
+    controlla('il forno ha lavorato davvero', esito.conta.infornate >= 2 && esito.conta.riprese >= 1, `${JSON.stringify(esito.conta)}; alla fine ${esito.aperte}`);
+    controlla('il piatto non entra mai in una pizza', m.buca < 0.0015, `al massimo ${(m.buca * 1000).toFixed(1)} mm${m.buca >= 0.0015 ? `, ${m.dove}` : ''}`);
+    controlla('né nel banco, nella soglia, nei piedritti o nella brace', m.affonda < 0.0005 && m.piedritti < 0.002 && m.brace > 0.29, `banco/soglia ${(m.affonda * 1000).toFixed(1)} mm, piedritti ${(m.piedritti * 1000).toFixed(1)} mm, dalla brace ${(m.brace * 100).toFixed(1)} cm`);
+    controlla('la pizza sulla pala passa sopra quelle ferme, non attraverso', m.sopra > 0.03, m.sopra > 8 ? 'non si sono mai accavallate' : `la più bassa a ${(m.sopra * 100).toFixed(1)} cm sopra l’altra (${m.doveSopra})`);
     controlla('nessun errore in pagina', errori.length === 0, errori.slice(0, 3).join(' | '));
     await pagina.close();
   }
