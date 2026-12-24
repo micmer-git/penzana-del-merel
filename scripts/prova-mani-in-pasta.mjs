@@ -95,7 +95,8 @@ async function apri(coda, larga = 1280, alta = 720, conChi = browser, densita = 
     if (r.status() >= 400) errori.push(`${r.status()} ${r.url()}`);
   });
   await pagina.goto(`${base}/mani-in-pasta/${coda}`, { waitUntil: 'load' });
-  await pagina.waitForFunction('window.__manipasta && window.__manipasta.partita', { timeout: 60000 });
+  // contro un indirizzo pubblicato da poco la prima apertura scarica tutto a freddo: le si dà più tempo
+  await pagina.waitForFunction('window.__manipasta && window.__manipasta.partita', { timeout: arg('url') ? 180000 : 60000 });
   await pagina.evaluate(() => { window.__manipasta.disegna = false; });
   return { pagina, errori };
 }
