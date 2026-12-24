@@ -496,16 +496,21 @@ export class Partita {
     const aperte = this.lavori.filter((l) => l.stato !== 'servita').length;
     // col campanello la comanda dopo arriva subito
     _v.copy(s.campanello.position).setY(BANCO_Y + 0.06);
-    let sopra = false, pizzicato = false;
+    let colpo = false, pizzicato = false;
+    const sopra = this._sopraCampanello || (this._sopraCampanello = [false, false]);
     this.mani.mani.forEach((mano, i) => {
-      if (!mano.visibile || this.inMano[i] || this.pala.mano === i || this.manoMestolo === i) return;
-      // un colpo dall'alto (la mano vera scende di due dita dentro il campanello), o un pizzico sul pomello
-      if (mano.spinta > 0.02 && Math.hypot(mano.pizzico.x - _v.x, mano.pizzico.z - _v.z) < 0.075) sopra = true;
-      if (mano.evento === 'preso' && mano.pizzico.distanceTo(_v) < 0.14 && Math.hypot(mano.pizzico.x - _v.x, mano.pizzico.z - _v.z) < 0.075
-        && !(this._pezzoVicino(mano.pizzico) || this._dallaCiotola(mano.pizzico))) pizzicato = true; // non chi sta prendendo un pezzo lì accanto
+      const libera = mano.visibile && !this.inMano[i] && this.pala.mano !== i && this.manoMestolo !== i;
+      const vicina = libera && Math.hypot(mano.pizzico.x - _v.x, mano.pizzico.z - _v.z) < 0.075;
+      const preme = vicina && mano.spinta > 0.02;
+      // un colpo dall'alto: la mano era già lì sopra senza toccarlo, e ora quella vera scende di due dita dentro
+      // il campanello. Chi lo attraversa basso, andando alle ciotole, non lo suona
+      if (preme && sopra[i]) colpo = true;
+      sopra[i] = vicina && !preme;
+      // o un pizzico sul pomello (non chi sta prendendo un pezzo lì accanto)
+      if (vicina && mano.evento === 'preso' && mano.pizzico.distanceTo(_v) < 0.14
+        && !(this._pezzoVicino(mano.pizzico) || this._dallaCiotola(mano.pizzico))) pizzicato = true;
     });
-    const suonato = t - this._tCampanello > 0.8 && (pizzicato || (sopra && !this._sulCampanello));
-    this._sulCampanello = sopra;
+    const suonato = t - this._tCampanello > 0.8 && (pizzicato || colpo);
     if (suonato) {
       this._tCampanello = t;
       this.suoni.campanello();

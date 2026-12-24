@@ -913,9 +913,29 @@ try {
       const esito = { lavori: p.lavori.length, suonato: p._tCampanello !== prima.squillo, nellaCiotola: !!p._dallaCiotola(g.mani.mani[0].pizzico), dalCampanello: Math.hypot(q[0] - b.x, q[2] - b.z) };
       g.mani.finta(0, null);
       passi(15);
+      // una mano aperta che lo attraversa bassa, di lato (va alle ciotole): non è un colpo
+      let dentro = 0;
+      for (let k = 0; k <= 14; k++) {
+        metti([b.x - 0.2 + 0.4 * (k / 14), 1.08 + 0.04, b.z], 0);
+        passi(1);
+        dentro = Math.max(dentro, g.mani.mani[0].spinta);
+      }
+      esito.passata = { suonato: p._tCampanello !== prima.squillo, lavori: p.lavori.length, spinta: dentro };
+      g.mani.finta(0, null);
+      passi(15);
+      // e il colpo dall'alto lo suona ancora
+      for (let k = 0; k <= 8; k++) {
+        metti([b.x, 1.08 + 0.25 - 0.21 * (k / 8), b.z], 0);
+        passi(1);
+      }
+      passi(3);
+      esito.colpo = { suonato: p._tCampanello !== prima.squillo, lavori: p.lavori.length };
+      g.mani.finta(0, null);
+      passi(15);
       return { prima, ...esito };
     });
     controlla('prendere un pezzo dalla ciotola accanto non suona il campanello', !accanto.suonato && accanto.lavori === accanto.prima.lavori && accanto.nellaCiotola && accanto.dalCampanello < 0.14, JSON.stringify(accanto));
+    controlla('una mano che attraversa bassa il campanello non lo suona, un colpo dall’alto sì', !accanto.passata.suonato && accanto.passata.spinta > 0.02 && accanto.colpo.suonato && accanto.colpo.lavori === accanto.prima.lavori + 1, `${JSON.stringify(accanto.passata)} ${JSON.stringify(accanto.colpo)}`);
     controlla('sul banco niente tocca niente', toccano.length === 0, toccano.join(', ') || `${tutte.length} impronte`);
     const sporgono = banco.ingombri.filter((o) => o.nome !== 'soglia' && contorno(o).some(([x, z]) => x < -0.8 || x > 0.8 || z < -0.8 || z > -0.05)).map((o) => o.nome);
     controlla('tutto sta sul banco, davanti al muro', sporgono.length === 0, sporgono.join(', '));
