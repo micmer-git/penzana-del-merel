@@ -7,3 +7,6 @@ dist/
 *.log
 .astro/
 server/orders.json
+
+# Mani in pasta: copiati da node_modules a ogni build (scripts/copia-mani.mjs)
+public/mani-in-pasta/wasm/

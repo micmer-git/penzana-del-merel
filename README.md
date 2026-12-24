@@ -126,3 +126,41 @@ node scripts/generate-qr.mjs
 ## Fonti
 
 Vedi `sources.md`.
+
+---
+
+## Mani in pasta — il gioco (`/mani-in-pasta/`, `/en/mani-in-pasta/`)
+
+Una pizza fatta con le mani davanti al forno: col telefono in un visore di cartone
+(due occhi, la testa dai sensori del telefono, le mani dalla fotocamera con MediaPipe)
+oppure sullo schermo, col dito o col mouse.
+
+```
+src/components/ManiInPasta.astro   # la pagina (IT/EN) e il palco a tutto schermo
+src/gioco/
+  logica.js          # le regole e i voti, senza grafica  -> test/logica.test.mjs
+  mani-geometria.js  # dalla fotocamera alla mano 3D      -> test/mani-geometria.test.mjs
+  mani.js            # MediaPipe, mouse, mano finta per le prove
+  testa.js visore.js # rotazione della testa, due occhi, correzione delle lenti
+  scena.js trame.js pezzi.js pizza.js   # forno, banco, superfici, condimenti, pizza
+  partita.js         # i cinque passi
+  avvio.js pagina.js # il ciclo di gioco; i permessi e i tasti della pagina
+public/mani-in-pasta/
+  modelli/hand_landmarker.task   # il modello delle mani (versionato)
+  wasm/                          # copiato da node_modules a ogni build, non versionato
+  trame/elenco.json              # fotografie al posto delle superfici disegnate
+  forno.jpg                      # la copertina, fotografata dal gioco
+```
+
+- `npm test` — le regole (stesa, pomodoro, condimenti, cottura, pala) e i conti delle mani.
+- `npm run build && node scripts/prova-mani-in-pasta.mjs --foto <cartella>` — gioca una pizza
+  intera in un Chrome senza finestra e fotografa ogni passo e il visore.
+  `--fotocamera mani.y4m` prova anche il riconoscimento vero su un video;
+  `--copertina public/mani-in-pasta/forno.jpg` rifà la copertina.
+- **Superfici vere**: una foto in `public/mani-in-pasta/trame/` e una riga in `elenco.json`
+  (`{ "mattoni": "mattoni.jpg" }`) sostituiscono la trama disegnata. Nomi: `mattoni`, `volta`,
+  `intonaco`, `marmo`, `legno`, `legnoChiaro`, `cotto`.
+- **Sul telefono serve https** (fotocamera e sensori non partono in http): si prova su
+  un'anteprima di Cloudflare Pages, non con `astro dev` in rete locale.
+- `?mani=camera` gioca sullo schermo ma con le mani dalla fotocamera: serve a guardare il
+  riconoscimento senza visore.

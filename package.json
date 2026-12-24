@@ -8,11 +8,18 @@
     "preview": "astro preview",
     "astro": "astro",
     "generate-qr": "node scripts/generate-qr.mjs",
-    "prebuild": "node scripts/generate-qr.mjs"
+    "prebuild": "node scripts/generate-qr.mjs && node scripts/copia-mani.mjs",
+    "predev": "node scripts/copia-mani.mjs",
+    "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.0",
+    "@mediapipe/tasks-vision": "^1.5.0",
     "astro": "^4.16.18",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.3.0"
   }
 }
