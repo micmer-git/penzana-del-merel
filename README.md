@@ -138,17 +138,25 @@ oppure sullo schermo, col dito o col mouse.
 ```
 src/components/ManiInPasta.astro   # la pagina (IT/EN) e il palco a tutto schermo
 src/gioco/
-  logica.js          # le regole e i voti, senza grafica  -> test/logica.test.mjs
-  mani-geometria.js  # dalla fotocamera alla mano 3D      -> test/mani-geometria.test.mjs
-  mani.js            # MediaPipe, mouse, mano finta per le prove
-  testa.js visore.js # rotazione della testa, due occhi, correzione delle lenti
-  scena.js trame.js pezzi.js pizza.js   # forno, banco, superfici, condimenti, pizza
+  logica.js          # le regole e i voti, senza grafica     -> test/logica.test.mjs
+  mani-geometria.js  # dalla fotocamera alla mano 3D         -> test/mani-geometria.test.mjs
+  mani-ossa.js       # dalle 21 giunture alla mano con pelle -> test/mani-ossa.test.mjs
+  mani.js            # MediaPipe, mouse, mano finta per le prove; le maniche
+  testa.js           # la testa: anticipo, lisciatura, collo -> test/testa.test.mjs
+  visore.js          # due occhi, lenti, bagliore, tono filmico, la scala della qualità
+  materiali.js       # il magazzino: superfici, oggetti, luce d'ambiente, mani
+  scena.js fuoco.js  # forno, banco, attrezzi; fiamme, brace, scintille e la loro luce
+  pizza.js pezzi.js  # la pizza (cruda, col pomodoro, cotta) e i condimenti
+  trame.js           # le tele disegnate a macchina: impasto, pomodoro, farina, brace
   partita.js         # i cinque passi
   avvio.js pagina.js # il ciclo di gioco; i permessi e i tasti della pagina
+scripts/
+  materiali-mani.mjs # scarica e prepara superfici, oggetti, luce e mani
+  pizza-cotta.py     # dalla pizza scansionata alle mappe della cottura
 public/mani-in-pasta/
   modelli/hand_landmarker.task   # il modello delle mani (versionato)
   wasm/                          # copiato da node_modules a ogni build, non versionato
-  trame/elenco.json              # fotografie al posto delle superfici disegnate
+  materiali/ oggetti/ luce/ mani/ pizza/   # le fotografie e le scansioni (versionate)
   forno.jpg                      # la copertina, fotografata dal gioco
 ```
 
@@ -157,9 +165,24 @@ public/mani-in-pasta/
   intera in un Chrome senza finestra e fotografa ogni passo e il visore.
   `--fotocamera mani.y4m` prova anche il riconoscimento vero su un video;
   `--copertina public/mani-in-pasta/forno.jpg` rifà la copertina.
-- **Superfici vere**: una foto in `public/mani-in-pasta/trame/` e una riga in `elenco.json`
-  (`{ "mattoni": "mattoni.jpg" }`) sostituiscono la trama disegnata. Nomi: `mattoni`, `volta`,
-  `intonaco`, `marmo`, `legno`, `legnoChiaro`, `cotto`.
+- **Niente è disegnato a mano dove poteva essere fotografato.** Muri, cotto, marmo, legno e
+  stoffa sono materiali fotografati (colore, rilievo, ruvido); pentola, ciotole, cucchiaio,
+  tagliere, lampada, bottiglie sono oggetti scansionati; la luce d'ambiente è la fotografia a
+  360° di una stanza col camino; la pizza cotta è una pizza vera scansionata, stirata sulla
+  forma che ha fatto chi gioca. Tutto con licenza libera:
+  [Poly Haven](https://polyhaven.com) (CC0), [ambientCG](https://ambientcg.com) (CC0, compresa
+  la pizza: `Pizza002`), la mano è la `generic-hand` di
+  [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) (MIT). Le fonti,
+  una per una, stanno in `public/mani-in-pasta/materiali/elenco.json` e `pizza/pizza.json`.
+- `node scripts/materiali-mani.mjs [--solo mattoni,pentola]` riscarica e riprepara tutto (ogni
+  mappa in due misure: la grande per il computer, la piccola `-p` per il telefono). Per cambiare
+  una superficie basta cambiare il nome nella tabella in cima allo script.
+  `python scripts/pizza-cotta.py <cartella Pizza002_2K-JPG> public/mani-in-pasta/pizza` rifà le
+  mappe della pizza dalla scansione scaricata da ambientCG (servono numpy, Pillow, scipy, opencv).
+- **La qualità si regola da sola**: all'avvio il gioco misura quanto regge il telefono
+  (`Visore.tara`) e, se serve, scende un gradino alla volta — tela meno fitta, meno antialias,
+  via le ombre del fuoco, via il bagliore, via le ombre della lampada.
+  `--gpu` nella prova usa la scheda grafica al posto del disegno via processore.
 - **Sul telefono serve https** (fotocamera e sensori non partono in http): si prova su
   un'anteprima di Cloudflare Pages, non con `astro dev` in rete locale.
 - `?mani=camera` gioca sullo schermo ma con le mani dalla fotocamera: serve a guardare il

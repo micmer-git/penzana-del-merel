@@ -41,7 +41,7 @@ if (!CHROME) {
   process.exit(1);
 }
 
-const TIPI = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TIPI = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.gltf': 'model/gltf+json', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream', '.hdr': 'application/octet-stream', '.task': 'application/octet-stream' };
 function servi() {
   const dist = join(radice, 'dist');
   const server = createServer(async (req, res) => {
@@ -68,12 +68,18 @@ function controlla(cosa, vero, dettaglio = '') {
   }
 }
 
+// --gpu usa la scheda grafica vera (più svelto, e le foto sono quelle che vede chi gioca);
+// senza, il disegno lo fa il processore: funziona ovunque, ma ogni fotogramma costa secondi
+const GRAFICA = process.argv.includes('--gpu')
+  ? ['--use-angle=d3d11', '--enable-gpu']
+  : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+
 const server = arg('url') ? null : await servi();
 const base = arg('url') || `http://127.0.0.1:${server.address().port}`;
 const browser = await puppeteer.launch({
   executablePath: CHROME,
   headless: 'new',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--window-size=1280,720'],
+  args: [...GRAFICA, '--ignore-gpu-blocklist', '--mute-audio', '--window-size=1280,720'],
 });
 
 async function apri(coda, larga = 1280, alta = 720, conChi = browser, densita = 1) {
@@ -96,10 +102,12 @@ async function apri(coda, larga = 1280, alta = 720, conChi = browser, densita = 
 // senza scheda grafica ogni fotogramma disegnato costa: si disegna solo per le foto
 const foto = async (pagina, nome) => {
   if (!cartellaFoto) return;
-  await pagina.evaluate(() => {
+  await pagina.evaluate(async () => {
     const g = window.__manipasta;
+    await g.magazzino.tutto(); // le fotografie e gli oggetti devono essere arrivati
     g.disegna = true;
     g.passo(0);
+    g.passo(0); // il secondo giro ha le mappe già sulla scheda grafica
     g.disegna = false;
   });
   await pagina.screenshot({ path: join(cartellaFoto, `${nome}.png`) });
@@ -249,17 +257,24 @@ try {
   if (arg('copertina')) {
     await pagina.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
     await pagina.addStyleTag({ content: '.mip-cartello,.mip-esci,.mip-stato{display:none!important}' });
-    await pagina.evaluate(() => {
+    await pagina.evaluate(async () => {
       const { g } = window.__prova;
+      await g.magazzino.tutto();
       window.dispatchEvent(new Event('resize'));
       g.testa.beccheggio = -0.3;
-      g.mani.nodi.visible = g.mani.ossa.visible = false;
-      g.mani.palmi.forEach((p) => { p.visible = false; });
+      // senza mani: si disegna il fotogramma, si nascondono mani e maniche, si ridisegna
       g.disegna = true;
       g.passo(0);
-      g.mani.palmi.forEach((p) => { p.visible = false; });
+      const nascosti = [];
+      g.mani.nodi.visible = g.mani.ossa.visible = false;
+      for (const m of g.mani.mani) for (const o of [m.manica, ...Object.values(m.modelli).map((x) => x && x.radice)]) {
+        if (o && o.visible) { o.visible = false; nascosti.push(o); }
+      }
+      for (const o of g.mani.ombre) if (o.visible) { o.visible = false; nascosti.push(o); }
+      g.visore.render(g.stanza.scena, 0);
       g.visore.render(g.stanza.scena, 0);
       g.disegna = false;
+      window.__prova.nascosti = nascosti;
     });
     await pagina.screenshot({ path: arg('copertina'), type: 'jpeg', quality: 84 });
     await pagina.evaluate(() => {
@@ -352,7 +367,7 @@ try {
       executablePath: CHROME,
       headless: 'new',
       args: [
-        '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio',
+        ...GRAFICA, '--ignore-gpu-blocklist', '--mute-audio',
         '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
         `--use-file-for-fake-video-capture=${arg('fotocamera')}`,
       ],

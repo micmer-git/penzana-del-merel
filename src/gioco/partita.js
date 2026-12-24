@@ -11,7 +11,7 @@ import {
   zPala, riferimentoPala, creaInfornata, passoInfornata, votoCottura, statoCottura,
   votoFinale, fascia,
 } from './logica.js';
-import { Pizza } from './pizza.js';
+import { Pizza, preparaPizzaCotta } from './pizza.js';
 import { creaPezzo, buttaPezzo } from './pezzi.js';
 import { TESTI } from './testi.js';
 import { creaRumore } from './trame.js';
@@ -46,8 +46,11 @@ export class Partita {
    * @param mani     la classe Mani
    * @param testa    il gruppo della testa (per l'avviso che segue lo sguardo)
    */
-  constructor({ stanza, mani, testa, suoni, lingua = 'it', alFine = () => {}, alPasso = () => {} }) {
+  constructor({ stanza, mani, testa, suoni, lingua = 'it', alFine = () => {}, alPasso = () => {}, magazzino = null }) {
     this.stanza = stanza;
+    // la tela della pizza: grande al computer, la metà sul telefono (si ricarica sulla scheda grafica a ogni mestolata)
+    this.latoPizza = magazzino && !magazzino.piccola ? 1024 : 512;
+    if (magazzino) preparaPizzaCotta(magazzino.base); // la pizza vera scansionata: arriva mentre si stende
     this.mani = mani;
     this.suoni = suoni;
     this.T = TESTI[lingua] || TESTI.it;
@@ -96,7 +99,7 @@ export class Partita {
       this.pizza.butta();
     }
     for (const m of this.inMano || []) if (m && m.cosa === 'pezzo') { s.scena.remove(m.mesh); buttaPezzo(m.mesh); }
-    this.pizza = new Pizza();
+    this.pizza = new Pizza({ lato: this.latoPizza });
     this.pizza.gruppo.position.set(CENTRO.x, BANCO_Y + 0.001, CENTRO.z);
     s.scena.add(this.pizza.gruppo);
     s.preparaCiotole(this.ricetta.condimenti);

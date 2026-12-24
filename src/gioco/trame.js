@@ -1,7 +1,7 @@
-// Mani in pasta — le superfici. Ogni materiale ha una trama disegnata qui, a
-// macchina, e può essere sostituito da una fotografia vera: basta mettere il file
-// in public/mani-in-pasta/trame/ e scriverlo in public/mani-in-pasta/trame/elenco.json
-// (vedi `caricaFoto` in fondo). Così il gioco parte anche senza nessuna foto.
+// Mani in pasta — le tele disegnate a macchina: quello che una fotografia non può
+// dare perché cambia mentre si gioca (l'impasto che cuoce) o perché è una maschera
+// (la farina, la fuliggine, le ombre di contatto, la brace). Le superfici della
+// stanza invece sono fotografie vere: stanno in materiali.js.
 
 import * as THREE from 'three';
 
@@ -19,7 +19,8 @@ export function creaRumore(seme = 1) {
     const t = base[i]; base[i] = base[j]; base[j] = t;
   }
   for (let i = 0; i < 512; i++) perm[i] = base[i & 255];
-  const nodo = (i, j, p) => perm[perm[((i % p) + p) % p] + (((j % p) + p) % p)] / 255;
+  // oltre le 256 celle la tabella finirebbe: si ripiega (lì il rumore non si ripete più ai bordi, ma c'è)
+  const nodo = (i, j, p) => perm[perm[(((i % p) + p) % p) & 255] + ((((j % p) + p) % p) & 255)] / 255;
   const r = (x, y, p = 256) => {
     const xi = Math.floor(x), yi = Math.floor(y);
     const xf = x - xi, yf = y - yi;
@@ -168,18 +169,75 @@ export function telaCotto(n = 256) {
   });
 }
 
-/** Impasto crudo: crema, con la farina sopra. */
-export function telaImpasto(n = 512) {
+/**
+ * L'impasto crudo: crema, con le ombre dove è più spesso, qualche bolla e un velo di
+ * farina. Torna il colore e i «dati» che la pizza legge nel suo materiale:
+ * rosso = rilievo grosso, verde = ruvido, blu = rilievo fine (la grana).
+ */
+export function teleImpasto(n = 512) {
   const r = creaRumore(83);
-  return dipingi(n, (u, v, px) => {
-    const m = r.strati(u, v, 6, 4);
-    const farina = scalino(0.74, 0.9, r(u * 90, v * 90, 90));
-    const bolla = scalino(0.72, 0.8, r(u * 26, v * 26, 26)) * 0.06;
-    const l = 0.93 + m * 0.1 - bolla;
-    px[0] = mescola(240 * l, 252, farina * 0.6);
-    px[1] = mescola(225 * l, 250, farina * 0.6);
-    px[2] = mescola(190 * l, 244, farina * 0.6);
+  const dati = tela(n);
+  const imgD = dati.getContext('2d').createImageData(n, n);
+  let k = 0;
+  const colore = dipingi(n, (u, v, px) => {
+    const m = r.strati(u, v, 5, 4);
+    const grana = r.strati(u + 0.21, v + 0.63, 70, 3);
+    const farina = scalino(0.52, 0.78, r.strati(u + 0.7, v + 0.2, 9, 3)) * (0.35 + 0.65 * scalino(0.45, 0.75, grana));
+    const bolla = scalino(0.76, 0.84, r(u * 22 + 5.5, v * 22 + 1.5, 22));
+    const l = 0.9 + m * 0.13 - bolla * 0.035;
+    px[0] = mescola(216 * l, 240, farina * 0.7);
+    px[1] = mescola(194 * l, 234, farina * 0.7);
+    px[2] = mescola(152 * l, 220, farina * 0.7);
+    imgD.data[k] = 122 + (m - 0.5) * 30 + bolla * 12; // rosso: le gobbe, pochi decimi di millimetro
+    imgD.data[k + 1] = mescola(196, 245, farina); // verde: opaco, e la farina di più
+    imgD.data[k + 2] = 128 + (grana - 0.5) * 190 + farina * 30; // blu: la grana
+    imgD.data[k + 3] = 255;
+    k += 4;
   });
+  dati.getContext('2d').putImageData(imgD, 0, 0);
+  return { colore, dati };
+}
+
+/**
+ * I timbri del pomodoro: macchie dal bordo irregolare, da stampare sulla pizza a ogni
+ * mestolata. Ognuno ha il colore e i dati (più alto dell'impasto, e lucido).
+ */
+export function timbriSugo(n = 128, quanti = 5) {
+  const r = creaRumore(131);
+  const timbri = [];
+  for (let t = 0; t < quanti; t++) {
+    const ox = t * 3.37, oy = t * 1.91;
+    const maschera = (u, v) => {
+      const x = u - 0.5, y = v - 0.5;
+      const d = Math.hypot(x, y) * 2;
+      const a = Math.atan2(y, x);
+      // il bordo non è un cerchio: si allarga e rientra
+      const orlo = 0.8 + 0.16 * (r.strati(0.5 + Math.cos(a) * 0.25 + ox, 0.5 + Math.sin(a) * 0.25 + oy, 4, 2) - 0.5) * 2;
+      return 1 - scalino(orlo * 0.55, orlo, d);
+    };
+    const dati = tela(n);
+    const imgD = dati.getContext('2d').createImageData(n, n);
+    let k = 0;
+    const colore = dipingi(n, (u, v, px) => {
+      const m = maschera(u, v);
+      const polpa = r.strati(u + ox, v + oy, 5, 3);
+      const fine = r.strati(u + oy, v + ox, 22, 2);
+      const seme = scalino(0.86, 0.9, r(u * 30 + ox * 7, v * 30 + oy * 7, 30)) * scalino(0.5, 0.62, fine);
+      const chiaro = scalino(0.38, 0.8, polpa);
+      px[0] = mescola(mescola(150, 198, chiaro), 222, seme * 0.6);
+      px[1] = mescola(mescola(20, 44, chiaro), 150, seme * 0.6);
+      px[2] = mescola(mescola(10, 20, chiaro), 70, seme * 0.6);
+      px[3] = 255 * m * 0.8;
+      imgD.data[k] = 150 + (polpa - 0.5) * 34 + seme * 12; // un millimetro e mezzo sopra l'impasto
+      imgD.data[k + 1] = 70 + fine * 30; // bagnato: lucido
+      imgD.data[k + 2] = 128 + (fine - 0.5) * 120;
+      imgD.data[k + 3] = 255 * Math.min(1, m * 1.25);
+      k += 4;
+    });
+    dati.getContext('2d').putImageData(imgD, 0, 0);
+    timbri.push({ colore, dati });
+  }
+  return timbri;
 }
 
 /** Fetta di salame: rosso con gli occhi di grasso. */
@@ -215,16 +273,57 @@ export function telaAlone(n = 64) {
   });
 }
 
-/** Spolvero di farina sul banco attorno all'impasto: una nuvola, non una macchia netta. */
+/** La passata di pomodoro: rossa, con la polpa più chiara e qualche seme. Torna colore e rilievo. */
+export function teleSugo(n = 256) {
+  const r = creaRumore(71);
+  const rilievo = tela(n);
+  const imgR = rilievo.getContext('2d').createImageData(n, n);
+  let k = 0;
+  const colore = dipingi(n, (u, v, px) => {
+    const polpa = r.strati(u, v, 6, 4);
+    const fine = r.strati(u + 0.37, v + 0.11, 28, 3);
+    const seme = scalino(0.86, 0.9, r(u * 38 + 3.1, v * 38 + 7.7, 38)) * scalino(0.56, 0.66, fine);
+    const chiaro = scalino(0.4, 0.8, polpa);
+    let R = mescola(118, 172, chiaro), G = mescola(12, 30, chiaro), B = mescola(6, 14, chiaro);
+    R = mescola(R, 204, seme * 0.6); G = mescola(G, 132, seme * 0.6); B = mescola(B, 60, seme * 0.6);
+    px[0] = R; px[1] = G; px[2] = B;
+    const alt = 120 + (polpa - 0.5) * 150 + (fine - 0.5) * 70 + seme * 40;
+    imgR.data[k] = imgR.data[k + 1] = imgR.data[k + 2] = Math.max(0, Math.min(255, alt));
+    imgR.data[k + 3] = 255;
+    k += 4;
+  });
+  rilievo.getContext('2d').putImageData(imgR, 0, 0);
+  return { colore, rilievo };
+}
+
+/** La brace: vene accese su un fondo spento. È una mappa di luce, non di colore. */
+export function telaBrace(n = 256, seme = 3) {
+  const r = creaRumore(40 + seme);
+  return dipingi(n, (u, v, px) => {
+    const grossa = r.strati(u, v, 5, 4);
+    const fine = r.strati(u + 0.31, v + 0.17, 14, 3);
+    // le vene stanno dove il rumore passa per il mezzo
+    const vena = 1 - Math.min(1, Math.abs(fine - 0.5) * 9);
+    const caldo = scalino(0.38, 0.72, grossa) * (0.25 + 0.75 * vena * vena) + scalino(0.62, 0.8, grossa) * 0.35;
+    const k = Math.min(1, caldo);
+    px[0] = 255 * Math.min(1, k * 1.25);
+    px[1] = 255 * k * k * 0.62;
+    px[2] = 255 * k * k * k * 0.22;
+  });
+}
+
+/** Spolvero di farina sul banco attorno all'impasto: un velo di polvere, più fitto al centro. */
 export function telaFarina(n = 512) {
   const r = creaRumore(101);
   return dipingi(n, (u, v, px) => {
     const d = Math.hypot(u - 0.5, v - 0.5) * 2;
-    const m = r.strati(u, v, 5, 4);
-    const fine = r.strati(u + 0.4, v + 0.1, 40, 3);
-    const grani = scalino(0.42, 0.7, fine);
-    px[0] = 250; px[1] = 247; px[2] = 240;
-    px[3] = 255 * Math.max(0, 1 - scalino(0.2, 1, d + (m - 0.5) * 0.55)) * (0.25 + 0.6 * grani);
+    const nuvola = r.strati(u, v, 6, 4);
+    const polvere = r.strati(u + 0.4, v + 0.1, 40, 4);
+    // le ditate: dove la mano ha passato, la farina è andata via a strisce
+    const striscia = scalino(0.5, 0.8, r.strati(u * 0.5 + v * 0.8, v * 0.25, 18, 3));
+    const velo = Math.max(0, 1 - scalino(0.12, 1, d + (nuvola - 0.5) * 0.3));
+    px[0] = 248; px[1] = 244; px[2] = 235;
+    px[3] = 255 * Math.min(1, velo * (0.3 + 0.75 * polvere) * (1 - 0.4 * striscia));
   });
 }
 
@@ -262,40 +361,4 @@ export function tramaRilievo(telaGrigia, ripeti = null) {
     t.repeat.set(ripeti[0], ripeti[1]);
   }
   return t;
-}
-
-/**
- * Le fotografie vere, quando ci sono. `elenco.json` è { "mattoni": "mattoni.jpg", ... }:
- * per ogni voce presente la foto prende il posto della trama disegnata, con la
- * stessa ripetizione. Se il file manca o non si carica, resta la trama disegnata.
- */
-export async function caricaFoto(base, materiali) {
-  let elenco = null;
-  try {
-    const risposta = await fetch(`${base}elenco.json`, { cache: 'no-cache' });
-    if (risposta.ok) elenco = await risposta.json();
-  } catch { /* nessuna foto: va bene così */ }
-  if (!elenco) return [];
-  const caricatore = new THREE.TextureLoader();
-  const messe = [];
-  await Promise.all(
-    Object.entries(elenco).map(async ([nome, file]) => {
-      const mat = materiali[nome];
-      if (!mat || typeof file !== 'string') return;
-      try {
-        const foto = await caricatore.loadAsync(base + file);
-        foto.colorSpace = THREE.SRGBColorSpace;
-        foto.anisotropy = 4;
-        if (mat.map) {
-          foto.wrapS = mat.map.wrapS;
-          foto.wrapT = mat.map.wrapT;
-          foto.repeat.copy(mat.map.repeat);
-        }
-        mat.map = foto;
-        mat.needsUpdate = true;
-        messe.push(nome);
-      } catch { /* quella foto non c'è: resta la trama disegnata */ }
-    }),
-  );
-  return messe;
 }

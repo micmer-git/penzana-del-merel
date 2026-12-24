@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { creaScena } from './scena.js';
-import { caricaFoto } from './trame.js';
+import { Magazzino } from './materiali.js';
 import { Testa } from './testa.js';
 import { Visore } from './visore.js';
 import { Mani } from './mani.js';
@@ -27,19 +27,25 @@ export async function avvia({
   lenti = true, regolazione = 0, prova = false,
   alFine = () => {}, alPasso = () => {}, alStato = () => {},
 }) {
-  const renderer = new THREE.WebGLRenderer({ canvas: tela, antialias: modo !== 'visore', powerPreference: 'high-performance' });
+  // la scena si disegna sempre su una tela a parte (visore.js), e lì si fa l'antialias
+  const renderer = new THREE.WebGLRenderer({ canvas: tela, antialias: false, powerPreference: 'high-performance', stencil: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap; // quella a 17 campioni con raggio: ombre morbide a poco prezzo
 
-  const stanza = creaScena(renderer);
+  // sul telefono: mappe piccole e ombre più corte, che ogni occhio ha pochi pixel
+  const piccola = modo === 'visore' || window.matchMedia?.('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600;
+  const magazzino = await new Magazzino(BASE, renderer, { piccola }).apri();
+  const stanza = creaScena(renderer, magazzino, { ombre: piccola ? 1024 : 2048 });
   const gruppoTesta = new THREE.Group();
   gruppoTesta.position.set(TESTA.x, TESTA.y, TESTA.z);
   stanza.scena.add(gruppoTesta);
   const testa = new Testa(gruppoTesta);
   const visore = new Visore(renderer, gruppoTesta);
   visore.imposta({ modo, lenti, regolazione });
-  const mani = new Mani(stanza.scena, testa, stanza.ombra);
+  visore.alCalo = (gradino) => stanza.alleggerisci(gradino);
+  const mani = new Mani(stanza.scena, testa, stanza.ombra, magazzino);
   const suoni = new Suoni();
   if (!prova) suoni.avvia();
 
@@ -51,8 +57,7 @@ export async function avvia({
     ]).catch(() => {});
   }
 
-  const partita = new Partita({ stanza, mani, testa: gruppoTesta, suoni, lingua, alFine, alPasso });
-  caricaFoto(`${BASE}trame/`, stanza.materiali); // le fotografie, se ci sono, arrivano quando arrivano
+  const partita = new Partita({ stanza, mani, testa: gruppoTesta, suoni, lingua, alFine, alPasso, magazzino });
 
   if (sensori) testa.avvia();
   const ascolti = [];
@@ -99,6 +104,15 @@ export async function avvia({
 
   partita.nuova(ricetta);
 
+  // «Accendo il forno…» resta finché la cucina non è arrivata: niente pareti grigie che si colorano dopo.
+  // Con una rete lenta non si aspetta all'infinito: dopo un quarto di minuto si entra con quello che c'è.
+  await Promise.race([magazzino.tutto(), new Promise((ok) => setTimeout(ok, 15000))]);
+  try {
+    await renderer.compileAsync(stanza.scena, visore.telecamera); // i programmi pronti prima del primo fotogramma
+  } catch { /* si compilano al primo fotogramma */ }
+  if (!prova) visore.tara(stanza.scena); // quanto regge questo telefono: lo si scopre adesso, non giocando
+
+
   let t = 0;
   let vivo = true;
   let ultimo = 0;
@@ -133,7 +147,7 @@ export async function avvia({
   else passo(1 / 60);
 
   return Object.assign(api, {
-    partita, mani, testa, visore, stanza, renderer, passo,
+    partita, mani, testa, visore, stanza, renderer, passo, magazzino,
     ferma() {
       vivo = false;
       ascolti.forEach((via) => via());
@@ -142,6 +156,7 @@ export async function avvia({
       suoni.ferma();
       partita.butta();
       visore.butta();
+      magazzino.butta();
       renderer.dispose();
     },
   });

@@ -1,16 +1,18 @@
 // Mani in pasta — la stanza: il forno a legna, il banco di marmo, gli attrezzi.
 // Tutto in metri, con la testa di chi gioca in TESTA (logica.js) che guarda verso -z.
 //
-// Niente ombre vere (costano troppo in due occhi su un telefono): la luce del fuoco
-// e una lampada sul banco, più le macchie scure sotto mani e ciotole.
+// Le superfici sono fotografie vere (materiali.js), gli oggetti scansioni vere, e
+// le ombre le fanno due luci sole: la lampada sul banco e il fuoco che esce dalla
+// bocca del forno. Due mappe d'ombra si disegnano una volta per fotogramma, non
+// una per occhio: un telefono le regge.
 
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BANCO_Y, CENTRO, FORNO } from './logica.js';
-import {
-  teleMattoni, telaIntonaco, telaMarmo, telaLegno, telaCotto, telaFarina, telaFuliggine, telaOmbra, telaAlone,
-  trama, tramaRilievo,
-} from './trame.js';
+import { telaFarina, telaFuliggine, telaOmbra, teleSugo, trama, tramaRilievo } from './trame.js';
+import { inMetri } from './materiali.js';
+import { creaFuoco } from './fuoco.js';
 import { creaPezzo } from './pezzi.js';
 
 /** Dove stanno le cose sul banco (x, z). */
@@ -25,8 +27,9 @@ export const POSTI = {
 /** La bocca del forno: mezza larghezza, piedritto, freccia dell'arco. */
 export const BOCCA = { a: 0.27, piedritto: 0.06, freccia: 0.22 };
 const FACCIA_Z = FORNO.boccaZ;
-const SPESSORE = 0.14;
+const SPESSORE = 0.16;
 const CUPOLA = { z: -1.42, r: 0.62, schiaccia: 0.8 };
+const STANZA = { mezza: 2.2, alta: 3.2, fondo: 1.7 };
 
 /** La pala: piatto 35×37 cm, manico 95 cm. L'origine è al centro del piatto. */
 export const PALA = { piatto: 0.37, manico: 0.95 };
@@ -39,245 +42,287 @@ function sagomaBocca(percorso, y0) {
   percorso.lineTo(-BOCCA.a, y0);
 }
 
-/** Una fiamma: un piano che guarda in avanti, disegnato dal rumore che sale. */
-function creaFiamma(seme, larga, alta) {
-  const mat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-    uniforms: { t: { value: 0 }, seme: { value: seme } },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */ `
-      precision mediump float;
-      varying vec2 vUv;
-      uniform float t, seme;
-      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float n(vec2 p) {
-        vec2 i = floor(p), f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y);
-      }
-      float strati(vec2 p) { return n(p) * 0.55 + n(p * 2.1) * 0.3 + n(p * 4.3) * 0.15; }
-      void main() {
-        vec2 uv = vUv;
-        float q = strati(vec2(uv.x * 3.0 + seme * 7.0, uv.y * 2.6 - t * 1.7 + seme));
-        float largo = (1.0 - uv.y) * 0.42 + 0.05;
-        float dx = abs(uv.x - 0.5 + (q - 0.5) * 0.5 * uv.y);
-        float corpo = smoothstep(largo, largo * 0.25, dx);
-        float cima = smoothstep(1.0, 0.1, uv.y + (q - 0.5) * 0.7);
-        float a = corpo * cima * smoothstep(0.0, 0.08, uv.y);
-        vec3 col = mix(vec3(1.0, 0.22, 0.02), vec3(1.0, 0.86, 0.4), a * a);
-        gl_FragColor = vec4(col * a * 1.5, a);
-      }`,
-  });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(larga, alta).translate(0, alta / 2, 0), mat);
-  m.renderOrder = 5;
-  return m;
+const ombreSi = (o, fa = true, prende = true) => {
+  o.castShadow = fa;
+  o.receiveShadow = prende;
+  return o;
+};
+
+/** Un numero a caso ripetibile: la stanza è la stessa a ogni partita. */
+function creaCaso(seme) {
+  let s = seme >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
 /**
- * Costruisce la stanza. Torna i pezzi che il gioco muove e una funzione
- * `aggiorna(t)` per il fuoco.
+ * Costruisce la stanza. `magazzino` dà superfici e oggetti fotografati; gli oggetti
+ * arrivano dopo, ognuno al suo posto. Torna i pezzi che il gioco muove e una
+ * funzione `aggiorna(t)` per il fuoco.
  */
-export function creaScena(renderer) {
+export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   const scena = new THREE.Scene();
-  scena.background = new THREE.Color(0x120c08);
+  scena.background = new THREE.Color(0x0b0705);
+  const caso = creaCaso(1959);
 
-  // un po' di riflesso d'ambiente per l'acciaio e il marmo
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scena.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scena.environmentIntensity = 0.18;
-  pmrem.dispose();
+  // ------------------------------------------------------------ luce d'ambiente
+  // finché la fotografia della stanza non arriva, un chiarore caldo dall'alto
+  const riserva = new THREE.HemisphereLight(0xffd9b0, 0x1c120c, 0.35);
+  scena.add(riserva);
+  magazzino.ambiente().then((t) => {
+    if (!t) return;
+    scena.environment = t;
+    scena.environmentIntensity = 0.3;
+    scena.environmentRotation.y = 0.6; // il camino della fotografia dalla parte del forno
+    riserva.intensity = 0.06;
+  });
 
   // ------------------------------------------------------------ materiali
-  const mattoni = teleMattoni(512);
-  const mattoniScuri = teleMattoni(256, { scuro: 0.55 });
+  const S = (nome, opz) => magazzino.superficie(nome, opz);
   const M = {
-    mattoni: new THREE.MeshStandardMaterial({
-      map: trama(mattoni.colore, [2, 2]), bumpMap: tramaRilievo(mattoni.rilievo, [2, 2]), bumpScale: 2.5, roughness: 0.92,
-    }),
-    volta: new THREE.MeshStandardMaterial({
-      map: trama(mattoniScuri.colore, [7, 2.5]), bumpMap: tramaRilievo(mattoniScuri.rilievo, [7, 2.5]), bumpScale: 2,
-      roughness: 0.95, side: THREE.BackSide,
-    }),
-    intonaco: new THREE.MeshStandardMaterial({ map: trama(telaIntonaco(256), [1.2, 1.2]), roughness: 0.96 }),
-    marmo: new THREE.MeshStandardMaterial({ map: trama(telaMarmo(512), [2, 1]), roughness: 0.46, metalness: 0.02 }),
-    legno: new THREE.MeshStandardMaterial({ map: trama(telaLegno(256), [1, 1]), roughness: 0.7 }),
-    legnoChiaro: new THREE.MeshStandardMaterial({ map: trama(telaLegno(256, 1), [1, 1]), roughness: 0.62 }),
-    cotto: new THREE.MeshStandardMaterial({ map: trama(telaCotto(256), [3, 3]), roughness: 0.9 }),
-    pietra: new THREE.MeshStandardMaterial({ color: 0x9a9288, roughness: 0.85 }),
-    acciaio: new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.28, metalness: 0.9 }),
-    ceramica: new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.25, side: THREE.DoubleSide }),
-    ottone: new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.3, metalness: 0.85 }),
-    cartone: new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.9 }),
-    ferro: new THREE.MeshStandardMaterial({ color: 0x26221f, roughness: 0.7, metalness: 0.4 }),
+    // la fotografia è di un muro a corsi alti: la si stringe finché un corso fa otto centimetri e mezzo
+    mattoni: S('mattoni', { scala: 0.4 }),
+    intonaco: S('intonaco', { color: 0xf1e3cf }),
+    soffitto: S('intonaco', { color: 0x8a7663 }),
+    pavimento: S('pavimento'),
+    cotto: S('cotto', { scala: 0.6, color: 0xd9a583 }),
+    volta: S('volta', { scala: 0.55, side: THREE.BackSide, vertexColors: true }),
+    // i conci dell'arco: ognuno prende un mattone intero dalla fotografia del muro (UV già in 0..1)
+    mattone: S('mattoni', { scala: 1 / 3, vertexColors: true, rilievo: 1.2 }),
+    malta: S('intonaco', { scala: 0.3, color: 0xa39a8c }),
+    banco: S('banco', { envMapIntensity: 1.5 }),
+    legno: S('legno', { giro: Math.PI / 2 }),
+    legnoScuro: S('legnoScuro', { scala: 1.6 }),
+    trave: S('legnoScuro', { scala: 2.4, color: 0x8d7460 }),
+    cartone: S('cartone'),
+    tovaglia: S('tovaglia'),
+    ottone: new THREE.MeshStandardMaterial({ color: 0xd9aa55, roughness: 0.2, metalness: 1, envMapIntensity: 2.2 }),
+    ferro: new THREE.MeshStandardMaterial({ color: 0x1d1a18, roughness: 0.55, metalness: 0.7 }),
+    sugo: new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0, envMapIntensity: 1.2 }),
   };
+  {
+    const t = teleSugo(256);
+    M.sugo.map = trama(t.colore, [1.5, 1.5]);
+    M.sugo.bumpMap = tramaRilievo(t.rilievo, [1.5, 1.5]);
+    M.sugo.bumpScale = 1.6;
+  }
 
   // ------------------------------------------------------------ luci
-  scena.add(new THREE.HemisphereLight(0xffe0bd, 0x241710, 0.3));
-  const lampada = new THREE.PointLight(0xffdcb0, 1.5, 6, 1.6);
-  lampada.position.set(0, 2.2, -0.3);
-  scena.add(lampada);
-  const luceFuoco = new THREE.PointLight(0xff7a2a, 3.2, 6, 1.8);
-  luceFuoco.position.set(-0.3, FORNO.pianoY + 0.2, -1.52);
-  scena.add(luceFuoco);
+  // la lampada sul banco: luce calda dall'alto, con le ombre delle mani
+  // il paralume stringe il fascio sul banco: non deve entrare nella bocca del forno
+  const lampada = new THREE.SpotLight(0xffd6a0, 7.6, 5, 0.54, 0.95, 1.6);
+  lampada.position.set(0.0, 2.02, -0.22);
+  lampada.target.position.set(0, BANCO_Y, -0.4);
+  lampada.castShadow = ombre > 0;
+  if (ombre > 0) {
+    lampada.shadow.mapSize.set(ombre, ombre);
+    lampada.shadow.camera.near = 0.35;
+    lampada.shadow.camera.far = 3.2;
+    lampada.shadow.bias = -0.0008;
+    lampada.shadow.normalBias = 0.01;
+    lampada.shadow.radius = 2.5;
+  }
+  scena.add(lampada, lampada.target);
+  // il chiarore della sala alle spalle: senza ombre, quanto basta a leggere il muro e la lavagna
+  const sala = new THREE.PointLight(0xffc48a, 2.6, 7, 1.3);
+  sala.position.set(0.3, 2.45, 1.0);
+  scena.add(sala);
 
   // ------------------------------------------------------------ stanza
   const stanza = new THREE.Group();
   scena.add(stanza);
-  const muro = (w, h, mat) => new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-  const intonacoLargo = M.intonaco.clone();
-  intonacoLargo.map = M.intonaco.map.clone();
-  intonacoLargo.map.repeat.set(4, 3);
-  // il muro di fondo gira attorno al forno: due fianchi e la fascia sopra
-  const fondo = new THREE.Group();
-  for (const [x, y, w, h] of [[-1.56, 1.6, 1.28, 3.2], [1.56, 1.6, 1.28, 3.2], [0, 2.55, 1.84, 1.3]]) {
-    const pezzo = muro(w, h, intonacoLargo);
-    pezzo.position.set(x, y, FACCIA_Z - 0.06);
-    fondo.add(pezzo);
-  }
-  const dietro = muro(4.4, 3.2, intonacoLargo);
-  dietro.position.set(0, 1.6, 1.7);
+  const parete = (w, h, mat) => ombreSi(new THREE.Mesh(inMetri(new THREE.PlaneGeometry(w, h)), mat), false, true);
+  const larga = STANZA.mezza * 2, fonda = STANZA.fondo - (FACCIA_Z - SPESSORE);
+  const zMezzo = (STANZA.fondo + FACCIA_Z - SPESSORE) / 2;
+  const dietro = parete(larga, STANZA.alta, M.intonaco);
+  dietro.position.set(0, STANZA.alta / 2, STANZA.fondo);
   dietro.rotation.y = Math.PI;
-  const sinistra = muro(2.6, 3.2, intonacoLargo);
-  sinistra.position.set(-2.2, 1.6, 0.42);
+  const sinistra = parete(fonda, STANZA.alta, M.intonaco);
+  sinistra.position.set(-STANZA.mezza, STANZA.alta / 2, zMezzo);
   sinistra.rotation.y = Math.PI / 2;
-  const destra = muro(2.6, 3.2, intonacoLargo);
-  destra.position.set(2.2, 1.6, 0.42);
+  const destra = parete(fonda, STANZA.alta, M.intonaco);
+  destra.position.set(STANZA.mezza, STANZA.alta / 2, zMezzo);
   destra.rotation.y = -Math.PI / 2;
-  const pavimento = muro(4.4, 2.6, M.cotto.clone());
-  pavimento.material.map = M.cotto.map.clone();
-  pavimento.material.map.repeat.set(8, 5);
-  pavimento.material.color.setHex(0xb98a6a);
+  const pavimento = parete(larga, fonda, M.pavimento);
   pavimento.rotation.x = -Math.PI / 2;
-  pavimento.position.set(0, 0, 0.42);
-  const soffitto = muro(4.4, 2.6, new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 0.9 }));
+  pavimento.position.set(0, 0, zMezzo);
+  const soffitto = parete(larga, fonda, M.soffitto);
   soffitto.rotation.x = Math.PI / 2;
-  soffitto.position.set(0, 3.2, 0.42);
-  stanza.add(fondo, dietro, sinistra, destra, pavimento, soffitto);
-  for (const x of [-1.4, 0, 1.4]) {
-    const trave = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 2.6), M.legno);
-    trave.position.set(x, 3.11, 0.42);
+  soffitto.position.set(0, STANZA.alta, zMezzo);
+  stanza.add(dietro, sinistra, destra, pavimento, soffitto);
+  for (const x of [-1.45, 0, 1.45]) {
+    const trave = ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(0.17, 0.2, fonda, 2, 0.012)), M.trave), false, true);
+    trave.position.set(x, STANZA.alta - 0.1, zMezzo);
     stanza.add(trave);
   }
 
-  // ------------------------------------------------------------ forno
+  // ------------------------------------------------------------ il muro del forno
   const forno = new THREE.Group();
   scena.add(forno);
   const y0 = FORNO.pianoY;
   const facciata = new THREE.Shape();
-  const sotto = BANCO_Y - 1.08, sopra = 1.9, mezza = 0.92;
-  facciata.moveTo(-mezza, sotto);
-  facciata.lineTo(mezza, sotto);
-  facciata.lineTo(mezza, sopra);
-  facciata.lineTo(-mezza, sopra);
-  facciata.lineTo(-mezza, sotto);
+  facciata.moveTo(-STANZA.mezza, 0);
+  facciata.lineTo(STANZA.mezza, 0);
+  facciata.lineTo(STANZA.mezza, STANZA.alta);
+  facciata.lineTo(-STANZA.mezza, STANZA.alta);
+  facciata.lineTo(-STANZA.mezza, 0);
   const buco = new THREE.Path();
   sagomaBocca(buco, y0);
   facciata.holes.push(buco);
-  const geoFacciata = new THREE.ExtrudeGeometry(facciata, { depth: SPESSORE, bevelEnabled: false, curveSegments: 28 });
-  // le UV dell'estrusione sono già in metri: con la ripetizione 2×2 fa mezzo metro a piastrella
-  const muroForno = new THREE.Mesh(geoFacciata, M.mattoni);
+  // le UV dell'estrusione sono già in metri
+  const muroForno = ombreSi(new THREE.Mesh(new THREE.ExtrudeGeometry(facciata, { depth: SPESSORE, bevelEnabled: false, curveSegments: 36 }), M.mattoni));
   muroForno.position.z = FACCIA_Z - SPESSORE;
   forno.add(muroForno);
 
-  // i conci dell'arco, a ventaglio
-  const concio = new THREE.BoxGeometry(0.05, 0.115, 0.05);
-  const matConci = [0x9a5238, 0x8a4a34, 0xa65d40].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 }));
+  // l'arco: la malta sotto, e sopra i mattoni a coltello uno per uno
+  const anello = new THREE.Shape();
+  const eaF = BOCCA.a + 0.125, ebF = BOCCA.freccia + 0.125;
+  anello.moveTo(-eaF, y0);
+  anello.lineTo(-eaF, y0 + BOCCA.piedritto);
+  anello.absellipse(0, y0 + BOCCA.piedritto, eaF, ebF, Math.PI, 0, true);
+  anello.lineTo(eaF, y0);
+  anello.lineTo(BOCCA.a, y0);
+  anello.lineTo(BOCCA.a, y0 + BOCCA.piedritto);
+  anello.absellipse(0, y0 + BOCCA.piedritto, BOCCA.a, BOCCA.freccia, 0, Math.PI, false);
+  anello.lineTo(-BOCCA.a, y0);
+  anello.lineTo(-eaF, y0);
+  const malta = ombreSi(new THREE.Mesh(new THREE.ExtrudeGeometry(anello, { depth: 0.012, bevelEnabled: false, curveSegments: 36 }), M.malta), false, true);
+  malta.position.z = FACCIA_Z;
+  forno.add(malta);
+
+  const conci = [];
+  const interi = magazzino.elenco.superfici.mattoni?.interi || [];
+  /** Un concio: `fumo` (0..1) dice quanto l'ha annerito il forno. */
+  const mattone = (w, h, d, x, y, z, rot, fumo = 0) => {
+    const g = new RoundedBoxGeometry(w, h, d, 2, 0.004);
+    const uv = g.attributes.uv, p = g.attributes.position;
+    if (interi.length) {
+      // un mattone intero della fotografia, per il lungo: il concio ne prende un pezzo delle sue proporzioni
+      const [u0, y0f, u1, y1f] = interi[Math.floor(caso() * interi.length)];
+      const alto = y1f - y0f;
+      const lungo = Math.min(u1 - u0, alto * (h / w));
+      const da = u0 + caso() * (u1 - u0 - lungo);
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, da + uv.getY(i) * lungo, 1 - y1f + uv.getX(i) * alto);
+    } else inMetri(g, caso() * 3, caso() * 3);
+    const chiaro = 0.82 + caso() * 0.3;
+    const col = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      // il bordo verso la bocca è quello che il fumo lecca
+      const dentro = 0.5 - p.getY(i) / h;
+      const k = chiaro * (1 - fumo * (0.35 + 0.5 * dentro));
+      col[i * 3] = k; col[i * 3 + 1] = k * (1 - fumo * 0.08); col[i * 3 + 2] = k * (1 - fumo * 0.14);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.rotateZ(rot);
+    g.translate(x, y, z);
+    conci.push(g);
+  };
   const N_CONCI = 15;
+  const ea = BOCCA.a + 0.0625, eb = BOCCA.freccia + 0.0625;
   for (let i = 0; i < N_CONCI; i++) {
     const ang = Math.PI * (i + 0.5) / N_CONCI;
-    const ea = BOCCA.a + 0.06, eb = BOCCA.freccia + 0.06;
-    const c = new THREE.Mesh(concio, matConci[i % 3]);
-    c.position.set(Math.cos(ang) * ea, y0 + BOCCA.piedritto + Math.sin(ang) * eb, FACCIA_Z + 0.012);
-    c.rotation.z = Math.atan2(Math.sin(ang) * ea, Math.cos(ang) * eb) - Math.PI / 2;
-    forno.add(c);
+    const rot = Math.atan2(Math.sin(ang) * ea, Math.cos(ang) * eb) - Math.PI / 2;
+    mattone(0.054 + caso() * 0.004, 0.115, 0.05, Math.cos(ang) * ea, y0 + BOCCA.piedritto + Math.sin(ang) * eb, FACCIA_Z + 0.02 + caso() * 0.007, rot, 0.08 + 0.34 * Math.sin(ang) ** 2);
   }
-  for (const lato of [-1, 1]) {
-    const piede = new THREE.Mesh(new THREE.BoxGeometry(0.115, BOCCA.piedritto + 0.02, 0.05), matConci[1]);
-    piede.position.set(lato * (BOCCA.a + 0.06), y0 + BOCCA.piedritto / 2, FACCIA_Z + 0.012);
-    forno.add(piede);
+  for (const lato of [-1, 1]) mattone(BOCCA.piedritto - 0.006, 0.115, 0.05, lato * ea, y0 + BOCCA.piedritto / 2, FACCIA_Z + 0.023, lato * Math.PI / 2, 0.2);
+  forno.add(ombreSi(new THREE.Mesh(mergeGeometries(conci), M.mattone)));
+  conci.forEach((g) => g.dispose());
+
+  // la fuliggine sopra la bocca: scurisce il muro attorno all'arco, non l'arco né la bocca
+  {
+    const largo = 1.3, alto = 0.95, giu = y0 + BOCCA.piedritto;
+    const sagoma = new THREE.Shape();
+    sagoma.moveTo(-largo / 2, giu);
+    sagoma.lineTo(largo / 2, giu);
+    sagoma.lineTo(largo / 2, giu + alto);
+    sagoma.lineTo(-largo / 2, giu + alto);
+    sagoma.lineTo(-largo / 2, giu);
+    const arco = new THREE.Path();
+    arco.moveTo(-eaF, giu);
+    arco.absellipse(0, giu, eaF, ebF, Math.PI, 0, true);
+    arco.lineTo(-eaF, giu);
+    sagoma.holes.push(arco);
+    const g = new THREE.ShapeGeometry(sagoma, 28);
+    const p = g.attributes.position, uv = g.attributes.uv;
+    // la tela ha il nero in basso al centro: lo si porta in cima all'arco
+    for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + largo / 2) / largo, 1 - (p.getY(i) - giu - ebF * 0.72) / alto);
+    const fuliggine = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: trama(telaFuliggine(256)), transparent: true, depthWrite: false, opacity: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }));
+    fuliggine.position.z = FACCIA_Z + 0.004;
+    fuliggine.renderOrder = 1;
+    forno.add(fuliggine);
   }
 
-  const fuliggine = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.95, 0.62),
-    new THREE.MeshBasicMaterial({ map: trama(telaFuliggine(256)), transparent: true, depthWrite: false }),
-  );
-  fuliggine.position.set(0, y0 + BOCCA.piedritto + BOCCA.freccia + 0.2, FACCIA_Z + 0.004);
-  fuliggine.renderOrder = 1;
-  forno.add(fuliggine);
-
-  const soglia = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.05, 0.3), M.pietra);
+  // la soglia di pietra e il rialzo che la porta
+  const soglia = ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(0.84, 0.05, 0.34, 2, 0.008)), M.cotto));
   soglia.position.set(0, y0 - 0.025, FACCIA_Z - 0.03);
   forno.add(soglia);
-  const rialzo = new THREE.Mesh(new THREE.BoxGeometry(0.72, y0 - 0.05 - BANCO_Y, 0.12), M.mattoni);
+  const rialzo = ombreSi(new THREE.Mesh(inMetri(new THREE.BoxGeometry(0.8, y0 - 0.05 - BANCO_Y, 0.12)), M.mattoni));
   rialzo.position.set(0, (y0 - 0.05 + BANCO_Y) / 2, FACCIA_Z + 0.06);
   forno.add(rialzo);
 
-  const mensola = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.1, 0.2), M.legno);
-  mensola.position.set(0, sopra + 0.05, FACCIA_Z - 0.02);
-  forno.add(mensola);
-
-  const piano = new THREE.Mesh(new THREE.CircleGeometry(CUPOLA.r, 48), M.cotto);
-  piano.rotation.x = -Math.PI / 2;
+  // dentro: il piano di cotto e la volta, più nera in alto e in fondo
+  const piano = ombreSi(new THREE.Mesh(new THREE.CircleGeometry(CUPOLA.r, 56).rotateX(-Math.PI / 2), M.cotto), false, true);
+  {
+    const p = piano.geometry.attributes.position, uv = piano.geometry.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i));
+  }
   piano.position.set(0, y0 + 0.001, CUPOLA.z);
   forno.add(piano);
-  const volta = new THREE.Mesh(new THREE.SphereGeometry(CUPOLA.r, 40, 18, 0, Math.PI * 2, 0, Math.PI / 2), M.volta);
+  const geoVolta = new THREE.SphereGeometry(CUPOLA.r, 48, 20, 0, Math.PI * 2, 0, Math.PI / 2);
+  {
+    const p = geoVolta.attributes.position, uv = geoVolta.attributes.uv;
+    const col = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      const alto = p.getY(i) / CUPOLA.r;
+      const dietroQ = Math.max(0, -p.getZ(i) / CUPOLA.r);
+      const k = Math.max(0.12, 0.95 - alto * 0.75 - dietroQ * 0.2);
+      col[i * 3] = k; col[i * 3 + 1] = k * 0.93; col[i * 3 + 2] = k * 0.88;
+      uv.setXY(i, uv.getX(i) * Math.PI * 2 * CUPOLA.r, uv.getY(i) * Math.PI * 0.5 * CUPOLA.r);
+    }
+    geoVolta.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  const volta = new THREE.Mesh(geoVolta, M.volta);
   volta.scale.y = CUPOLA.schiaccia;
   volta.position.set(0, y0, CUPOLA.z);
+  volta.receiveShadow = true;
   forno.add(volta);
 
-  // il fuoco: tre ciocchi, la brace, le fiamme
-  const fuoco = new THREE.Group();
-  fuoco.position.set(-0.32, y0, -1.5);
-  forno.add(fuoco);
-  const matCiocco = new THREE.MeshStandardMaterial({ color: 0x1a110b, roughness: 1, emissive: 0xc02a06, emissiveIntensity: 0.12 });
-  for (const [x, z, ry, rz] of [[0, 0, 0.5, 0.08], [0.05, -0.09, -0.4, -0.05], [-0.03, 0.05, 1.4, 0.3]]) {
-    const ciocco = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.34, 9), matCiocco);
-    ciocco.rotation.set(Math.PI / 2, ry, rz);
-    ciocco.position.set(x, 0.04 + Math.abs(rz) * 0.15, z);
-    fuoco.add(ciocco);
-  }
-  const brace = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.52, 0.52),
-    new THREE.MeshBasicMaterial({ color: 0xff5a14, transparent: true, opacity: 0.75, toneMapped: false, map: trama(telaAlone(64)), blending: THREE.AdditiveBlending, depthWrite: false }),
-  );
-  brace.rotation.x = -Math.PI / 2;
-  brace.position.y = 0.004;
-  fuoco.add(brace);
-  const fiamme = [];
-  for (const [x, z, larga, alta, ry] of [[0, 0, 0.34, 0.36, 0.25], [0.07, -0.07, 0.26, 0.3, -0.5], [-0.06, 0.05, 0.24, 0.27, 0.9], [0.02, 0.02, 0.3, 0.4, 1.7]]) {
-    const f = creaFiamma(fiamme.length + 1, larga, alta);
-    f.position.set(x, 0.03, z);
-    f.rotation.y = ry;
-    fuoco.add(f);
-    fiamme.push(f);
+  const fuoco = creaFuoco(magazzino, { ombre: ombre > 0 ? Math.max(512, ombre / 2) : 0 });
+  fuoco.gruppo.position.set(-0.3, y0, -1.5);
+  fuoco.faro.position.set(0.12, 0.27, 0.0);
+  fuoco.faro.target.position.set(0.42, -0.2, 1.2); // verso il banco, attraverso la bocca
+  forno.add(fuoco.gruppo);
+
+  // la mensola sopra il forno
+  const mensola = ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(1.66, 0.085, 0.24, 2, 0.01)), M.legnoScuro));
+  mensola.position.set(-0.47, 1.985, FACCIA_Z + 0.12);
+  forno.add(mensola);
+  for (const x of [-1.1, 0.16]) {
+    const reggi = ombreSi(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.18), M.ferro));
+    reggi.position.set(x, 1.875, FACCIA_Z + 0.09);
+    forno.add(reggi);
   }
 
   // ------------------------------------------------------------ banco
   const banco = new THREE.Group();
   scena.add(banco);
-  const lastra = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.04, 0.74), M.marmo);
+  const lastra = ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(1.6, 0.04, 0.76, 3, 0.006)), M.banco));
   lastra.position.set(0, BANCO_Y - 0.02, -0.43);
-  const mobile = new THREE.Mesh(new THREE.BoxGeometry(1.5, BANCO_Y - 0.04, 0.68), M.legno);
+  const mobile = ombreSi(new THREE.Mesh(inMetri(new THREE.BoxGeometry(1.54, BANCO_Y - 0.04, 0.7)), M.legnoScuro));
   mobile.position.set(0, (BANCO_Y - 0.04) / 2, -0.44);
   banco.add(lastra, mobile);
+
+  // la farina spolverata: prende luce e ombra come il resto
   const farina = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.66, 0.66),
-    new THREE.MeshBasicMaterial({ map: trama(telaFarina(512)), transparent: true, depthWrite: false }),
+    new THREE.PlaneGeometry(0.7, 0.7).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ map: trama(telaFarina(1024)), transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }),
   );
-  farina.rotation.x = -Math.PI / 2;
-  farina.position.set(CENTRO.x, BANCO_Y + 0.0015, CENTRO.z);
+  farina.position.set(CENTRO.x, BANCO_Y + 0.0012, CENTRO.z);
   farina.renderOrder = 1;
+  farina.receiveShadow = true;
   banco.add(farina);
 
-  // ombre finte: una macchia morbida sul banco sotto ogni cosa
-  const tramaOmbra = trama(telaOmbra(128));
-  const matOmbra = new THREE.MeshBasicMaterial({ map: tramaOmbra, transparent: true, depthWrite: false, opacity: 0.5 });
+  // l'ombra di contatto: quella morbida che le due luci non fanno, sotto ogni cosa posata
+  const matOmbra = new THREE.MeshBasicMaterial({ map: trama(telaOmbra(128)), transparent: true, depthWrite: false, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -1.5 });
   const geoOmbra = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const ombra = (raggio, opacita = 0.5) => {
     const m = new THREE.Mesh(geoOmbra, matOmbra.clone());
@@ -288,70 +333,104 @@ export function creaScena(renderer) {
   };
   const ombraFissa = (x, z, raggio, opacita) => {
     const m = ombra(raggio, opacita);
-    m.position.set(x, BANCO_Y + 0.002, z);
+    m.position.set(x, BANCO_Y + 0.0018, z);
     banco.add(m);
     return m;
   };
 
-  // la pentola del pomodoro, col mestolo dentro
+  // ---- la pentola di rame col pomodoro, e il cucchiaio di legno
   const pentola = new THREE.Group();
   pentola.position.set(POSTI.pentola[0], BANCO_Y, POSTI.pentola[1]);
-  const fianco = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.086, 0.115, 36, 1, true), M.acciaio.clone());
-  fianco.material.side = THREE.DoubleSide;
-  fianco.position.y = 0.0575;
-  const fondoPentola = new THREE.Mesh(new THREE.CircleGeometry(0.086, 30), M.acciaio);
-  fondoPentola.rotation.x = -Math.PI / 2;
-  fondoPentola.position.y = 0.002;
-  const pelati = new THREE.Mesh(new THREE.CircleGeometry(0.088, 30), new THREE.MeshStandardMaterial({ color: 0x8a1a0e, roughness: 0.3 }));
-  pelati.rotation.x = -Math.PI / 2;
-  pelati.position.y = 0.085;
-  pentola.add(fianco, fondoPentola, pelati);
-  for (const lato of [-1, 1]) {
-    const manico = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.005, 6, 12, Math.PI), M.acciaio);
-    manico.rotation.set(Math.PI / 2, 0, (lato * Math.PI) / 2);
-    manico.position.set(lato * 0.092, 0.095, 0);
-    pentola.add(manico);
-  }
+  const pelati = new THREE.Mesh(new THREE.CircleGeometry(0.108, 40).rotateX(-Math.PI / 2), M.sugo);
+  pelati.position.y = 0.062;
+  pelati.receiveShadow = true;
+  pentola.add(pelati);
   banco.add(pentola);
-  ombraFissa(POSTI.pentola[0], POSTI.pentola[1], 0.14, 0.55);
+  ombraFissa(POSTI.pentola[0], POSTI.pentola[1], 0.19, 0.45);
+  magazzino.oggetto('pentola').then((o) => {
+    if (!o) {
+      // di riserva: un tegame tornito
+      const profilo = [[0.0, 0.004], [0.105, 0.004], [0.125, 0.02], [0.13, 0.086], [0.134, 0.088], [0.126, 0.02], [0.1, 0.012], [0, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
+      o = ombreSi(new THREE.Mesh(new THREE.LatheGeometry(profilo, 40), M.ottone));
+    } else {
+      o.scale.setScalar(0.82);
+      o.rotation.y = 0.5;
+    }
+    pentola.add(o);
+  });
 
-  // il mestolo: l'origine è il fondo della coppa. In mano il manico sale verso chi
-  // gioca, corto e basso come lo tiene il pizzaiolo: la mano resta vicino al disco,
-  // dove la fotocamera la vede.
+  // il cucchiaio: l'origine è il fondo della paletta. In mano il manico sale verso
+  // chi gioca, corto e basso come lo tiene il pizzaiolo: la mano resta vicino al
+  // disco, dove la fotocamera la vede.
   const mestolo = new THREE.Group();
-  const coppa = new THREE.Mesh(new THREE.SphereGeometry(0.034, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), M.acciaio.clone());
-  coppa.material.side = THREE.DoubleSide;
-  coppa.position.y = 0.034;
-  const sugoNellaCoppa = new THREE.Mesh(new THREE.CircleGeometry(0.031, 18), pelati.material);
-  sugoNellaCoppa.rotation.x = -Math.PI / 2;
-  sugoNellaCoppa.position.y = 0.03;
-  const versoMano = new THREE.Vector3(0, 0.6, 0.8);
-  const asta = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.17, 8), M.acciaio);
-  asta.position.set(0, 0.034, 0).addScaledVector(versoMano, 0.085);
-  asta.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), versoMano);
-  mestolo.add(coppa, sugoNellaCoppa, asta);
-  mestolo.userData.presa = new THREE.Vector3(0, 0.034, 0).addScaledVector(versoMano, 0.165); // dove si pizzica
-  mestolo.userData.riposoP = new THREE.Vector3(POSTI.pentola[0], BANCO_Y + 0.05, POSTI.pentola[1]);
-  mestolo.userData.riposoQ = new THREE.Quaternion().setFromUnitVectors(versoMano, new THREE.Vector3(0.12, 0.9, 0.42).normalize());
+  const versoMano = new THREE.Vector3(0, 0.6, 0.8).normalize();
+  const sugoNellaCoppa = new THREE.Mesh(new THREE.SphereGeometry(0.026, 18, 10).scale(1, 0.32, 1.25), M.sugo);
+  sugoNellaCoppa.position.set(0, 0.012, 0);
+  mestolo.add(sugoNellaCoppa);
+  mestolo.userData.sugo = sugoNellaCoppa;
+  mestolo.userData.presa = new THREE.Vector3().addScaledVector(versoMano, 0.19); // dove si pizzica
+  mestolo.userData.riposoP = new THREE.Vector3(POSTI.pentola[0] + 0.02, BANCO_Y + 0.062, POSTI.pentola[1] + 0.01);
+  mestolo.userData.riposoQ = new THREE.Quaternion().setFromUnitVectors(versoMano, new THREE.Vector3(0.3, 0.62, 0.72).normalize());
   mestolo.position.copy(mestolo.userData.riposoP);
   mestolo.quaternion.copy(mestolo.userData.riposoQ);
   scena.add(mestolo);
+  magazzino.oggetto('cucchiaio').then((o) => {
+    if (!o) {
+      const asta = ombreSi(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.007, 0.2, 10), M.legno));
+      asta.position.copy(versoMano).multiplyScalar(0.1);
+      asta.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), versoMano);
+      mestolo.add(asta);
+      return;
+    }
+    // il cucchiaio scansionato sta sdraiato lungo z: si trova da che parte ha la paletta
+    // (dove è più largo) e lo si gira col manico verso la mano
+    const mesh = o.getObjectByProperty('isMesh', true);
+    const p = mesh.geometry.attributes.position;
+    mesh.geometry.computeBoundingBox();
+    const bb = mesh.geometry.boundingBox;
+    let largoMin = 0, largoMax = 0;
+    for (let i = 0; i < p.count; i++) {
+      const z = p.getZ(i), ax = Math.abs(p.getX(i));
+      if (z > bb.max.z - 0.05) largoMax = Math.max(largoMax, ax);
+      if (z < bb.min.z + 0.05) largoMin = Math.max(largoMin, ax);
+    }
+    const palettaInAvanti = largoMax > largoMin; // la paletta è dalla parte di +z
+    const zPaletta = palettaInAvanti ? bb.max.z - 0.035 : bb.min.z + 0.035;
+    const manico = new THREE.Vector3(0, 0, palettaInAvanti ? -1 : 1);
+    const su = new THREE.Vector3(0, 1, 0);
+    const lato = new THREE.Vector3().crossVectors(su, manico);
+    // dove vanno quei tre assi: il manico verso la mano, il cavo della paletta in su
+    const suNuovo = new THREE.Vector3(0, 1, 0).addScaledVector(versoMano, -versoMano.y).normalize();
+    const latoNuovo = new THREE.Vector3().crossVectors(suNuovo, versoMano);
+    const da = new THREE.Matrix4().makeBasis(lato, su, manico);
+    const a = new THREE.Matrix4().makeBasis(latoNuovo, suNuovo, versoMano);
+    o.quaternion.setFromRotationMatrix(a.multiply(da.invert()));
+    o.position.set(0, -bb.min.y, -zPaletta).applyQuaternion(o.quaternion);
+    o.position.y += 0.002;
+    mestolo.add(o);
+  });
 
-  // le ciotole: si riempiono quando si sceglie la ricetta
-  const profilo = [[0.0, 0.004], [0.04, 0.004], [0.062, 0.018], [0.074, 0.05], [0.077, 0.052], [0.066, 0.02], [0.04, 0.01], [0, 0.01]]
-    .map(([x, y]) => new THREE.Vector2(x, y));
-  const geoCiotola = new THREE.LatheGeometry(profilo, 30);
-  const ciotole = POSTI.ciotole.map(([x, z]) => {
+  // ---- le ciotole di legno: si riempiono quando si sceglie la ricetta
+  const SCALA_CIOTOLA = 1.36;
+  const ciotole = POSTI.ciotole.map(([x, z], i) => {
     const g = new THREE.Group();
     g.position.set(x, BANCO_Y, z);
-    g.add(new THREE.Mesh(geoCiotola, M.ceramica));
+    g.rotation.y = i * 1.7;
     g.visible = false;
-    g.userData.ombra = ombraFissa(x, z, 0.11, 0.5);
+    g.userData.ombra = ombraFissa(x, z, 0.12, 0.42);
     g.userData.ombra.visible = false;
     g.userData.contenuto = new THREE.Group();
+    g.userData.contenuto.position.y = 0.022;
     g.add(g.userData.contenuto);
     banco.add(g);
     return g;
+  });
+  magazzino.oggetto('ciotola').then((o) => {
+    if (!o) {
+      const profilo = [[0.0, 0.004], [0.04, 0.004], [0.066, 0.02], [0.082, 0.062], [0.086, 0.064], [0.072, 0.022], [0.04, 0.012], [0, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
+      o = ombreSi(new THREE.Mesh(new THREE.LatheGeometry(profilo, 36), M.legno));
+    } else o.scale.setScalar(SCALA_CIOTOLA);
+    ciotole.forEach((g, i) => g.add(i ? o.clone() : o));
   });
 
   /** Riempie le ciotole per una ricetta: una per condimento. */
@@ -364,23 +443,40 @@ export function creaScena(renderer) {
       if (!c) return;
       for (let k = 0; k < 9; k++) {
         const p = creaPezzo(c.tipo);
-        const a = (k / 8) * Math.PI * 2, r = k === 8 ? 0 : 0.03 + (k % 2) * 0.012;
-        p.position.set(Math.cos(a) * r, 0.012 + (k % 3) * 0.006, Math.sin(a) * r);
+        const a = (k / 8) * Math.PI * 2 + i, r = k === 8 ? 0 : 0.03 + (k % 2) * 0.012;
+        p.position.set(Math.cos(a) * r, 0.012 + (k % 3) * 0.007, Math.sin(a) * r);
+        p.rotation.y = a * 2.3;
         g.userData.contenuto.add(p);
       }
     });
   }
 
-  // la pala
+  // ---- la pala: un piatto di legno smussato in punta e il manico lungo
   const pala = new THREE.Group();
-  const piatto = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.007, PALA.piatto), M.legnoChiaro);
-  const punta = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.007, 24, 1, false, Math.PI / 2, Math.PI), M.legnoChiaro);
-  punta.position.z = -PALA.piatto / 2;
-  punta.scale.z = 0.35;
-  const manico = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, PALA.manico, 10), M.legnoChiaro);
-  manico.rotation.x = Math.PI / 2;
-  manico.position.z = PALA.piatto / 2 + PALA.manico / 2;
-  pala.add(piatto, punta, manico);
+  {
+    const s = new THREE.Shape();
+    const mw = 0.175, lz = PALA.piatto / 2;
+    s.moveTo(-0.03, lz);
+    s.lineTo(-mw + 0.03, lz - 0.02);
+    s.quadraticCurveTo(-mw, lz - 0.03, -mw, lz - 0.07);
+    s.lineTo(-mw, -lz + 0.05);
+    s.quadraticCurveTo(-mw, -lz - 0.045, 0, -lz - 0.06);
+    s.quadraticCurveTo(mw, -lz - 0.045, mw, -lz + 0.05);
+    s.lineTo(mw, lz - 0.07);
+    s.quadraticCurveTo(mw, lz - 0.03, mw - 0.03, lz - 0.02);
+    s.lineTo(0.03, lz);
+    s.lineTo(-0.03, lz);
+    const g = new THREE.ExtrudeGeometry(s, { depth: 0.006, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.003, bevelSegments: 2, curveSegments: 14 });
+    g.rotateX(Math.PI / 2); // la sagoma è disegnata in (x, z): la si sdraia
+    g.translate(0, 0.004, 0);
+    const piatto = ombreSi(new THREE.Mesh(inMetri(g), M.legno));
+    const gm = new THREE.CylinderGeometry(0.0125, 0.0145, PALA.manico, 14).rotateX(Math.PI / 2);
+    const uvm = gm.attributes.uv;
+    for (let i = 0; i < uvm.count; i++) uvm.setXY(i, uvm.getX(i) * 0.08, uvm.getY(i) * PALA.manico);
+    const manico = ombreSi(new THREE.Mesh(gm, M.legno));
+    manico.position.z = lz + PALA.manico / 2 - 0.01;
+    pala.add(piatto, manico);
+  }
   // a riposo sta in piedi contro il muro, piatto in alto
   const versoGiu = POSTI.palaPiede.clone().sub(POSTI.palaCima).normalize();
   pala.userData.riposoQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), versoGiu);
@@ -390,58 +486,129 @@ export function creaScena(renderer) {
   pala.quaternion.copy(pala.userData.riposoQ);
   scena.add(pala);
 
-  // il campanello di fine pizza
+  // ---- il campanello di fine pizza: ottone lucido
   const campanello = new THREE.Group();
   campanello.position.set(POSTI.campanello[0], BANCO_Y, POSTI.campanello[1]);
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.012, 24), M.ferro);
-  base.position.y = 0.006;
-  const calotta = new THREE.Mesh(new THREE.SphereGeometry(0.04, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.ottone);
-  calotta.position.y = 0.012;
-  const pulsante = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.016, 10), M.ferro);
-  pulsante.position.y = 0.058;
-  campanello.add(base, calotta, pulsante);
+  {
+    const base = ombreSi(new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, 0.012, 32), M.ferro));
+    base.position.y = 0.006;
+    const profilo = [];
+    for (let i = 0; i <= 14; i++) {
+      const a = (i / 14) * Math.PI / 2;
+      profilo.push(new THREE.Vector2(Math.cos(a) * 0.042 + (i < 3 ? 0.002 * (3 - i) : 0), 0.012 + Math.sin(a) * 0.034));
+    }
+    const calotta = ombreSi(new THREE.Mesh(new THREE.LatheGeometry(profilo, 36), M.ottone));
+    const pulsante = ombreSi(new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0075, 0.018, 14), M.ottone));
+    pulsante.position.y = 0.054;
+    const testa = ombreSi(new THREE.Mesh(new THREE.SphereGeometry(0.0095, 14, 10), M.ottone));
+    testa.position.y = 0.064;
+    campanello.add(base, calotta, pulsante, testa);
+  }
   campanello.visible = false;
   banco.add(campanello);
 
-  // i cartoni d'asporto, col marchio vero
+  // ---- i cartoni d'asporto, col marchio vero
   const cartoni = new THREE.Group();
   cartoni.position.set(-0.59, BANCO_Y, -0.63);
   cartoni.rotation.y = 0.18;
+  const geoCartone = inMetri(new RoundedBoxGeometry(0.34, 0.042, 0.34, 1, 0.003));
   for (let i = 0; i < 4; i++) {
-    const c = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.042, 0.34), M.cartone);
-    c.position.set((i % 2) * 0.008, 0.021 + i * 0.043, (i % 3) * 0.005);
+    const c = ombreSi(new THREE.Mesh(geoCartone, M.cartone));
+    c.position.set((i % 2) * 0.008, 0.021 + i * 0.0425, (i % 3) * 0.005);
     c.rotation.y = (i % 2 ? 1 : -1) * 0.03 * i;
     cartoni.add(c);
   }
   banco.add(cartoni);
-  ombraFissa(-0.59, -0.63, 0.27, 0.5);
+  ombraFissa(-0.59, -0.63, 0.27, 0.45);
 
-  // la lampada sopra il banco
-  const paralume = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.16, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0x1f2a25, roughness: 0.5, side: THREE.DoubleSide }));
-  paralume.position.set(0, 2.32, -0.3);
-  const bulbo = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff0d0, toneMapped: false }));
-  bulbo.position.set(0, 2.27, -0.3);
-  const filo = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.8, 5), M.ferro);
-  filo.position.set(0, 2.8, -0.3);
-  scena.add(paralume, bulbo, filo);
+  // ---- lo strofinaccio a quadri, piegato sul bordo del banco
+  {
+    const g = new RoundedBoxGeometry(0.2, 0.014, 0.3, 3, 0.006);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + 0.0025 * Math.sin(p.getX(i) * 40) * Math.sin(p.getZ(i) * 31));
+    g.computeVertexNormals();
+    const strofinaccio = ombreSi(new THREE.Mesh(inMetri(g), M.tovaglia));
+    strofinaccio.position.set(-0.63, BANCO_Y + 0.008, -0.22);
+    strofinaccio.rotation.y = -0.22;
+    banco.add(strofinaccio);
+    ombraFissa(-0.63, -0.22, 0.2, 0.3);
+  }
+
+  // ---- il tagliere con la brocca, in fondo a destra
+  magazzino.oggetto('tagliere').then((o) => {
+    if (!o) return;
+    o.position.set(0.63, BANCO_Y, -0.58);
+    o.rotation.y = Math.PI / 2 - 0.08;
+    banco.add(o);
+    ombraFissa(0.63, -0.58, 0.26, 0.4);
+  });
+  magazzino.oggetto('brocca').then((o) => {
+    if (!o) return;
+    o.scale.setScalar(0.58);
+    o.position.set(0.66, BANCO_Y + 0.04, -0.7);
+    o.rotation.y = 2.2;
+    banco.add(o);
+  });
+
+  // ---- sulla mensola: le bottiglie e il lume
+  // la mensola sta fuori dal fascio della lampada e da quello del fuoco: quello che ci sta
+  // sopra non fa ombra, e non entra nelle mappe d'ombra (sono i due oggetti più fitti)
+  const senzaOmbra = (o) => o.traverse((m) => { if (m.isMesh) m.castShadow = false; });
+  magazzino.oggetto('bottiglie').then((o) => {
+    if (!o) return;
+    senzaOmbra(o);
+    o.position.set(-1.05, 2.028, FACCIA_Z + 0.11);
+    forno.add(o);
+  });
+  magazzino.oggetto('lume').then((o) => {
+    if (!o) return;
+    senzaOmbra(o);
+    o.scale.setScalar(0.4);
+    o.position.set(-0.05, 2.028, FACCIA_Z + 0.12);
+    forno.add(o);
+  });
+
+  // ---- la lampada sopra il banco
+  const bulbo = new THREE.Mesh(new THREE.SphereGeometry(0.035, 14, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 6.6, 3.6) }));
+  bulbo.position.set(0, 2.1, -0.22);
+  scena.add(bulbo);
+  magazzino.oggetto('lampada').then((o) => {
+    if (o) {
+      o.scale.setScalar(0.86);
+      o.position.set(0, STANZA.alta + 0.02, -0.22);
+      o.traverse((m) => { if (m.isMesh) m.castShadow = false; });
+      scena.add(o);
+      bulbo.position.y = STANZA.alta + 0.02 - 1.17 * 0.86;
+    } else {
+      const paralume = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.16, 28, 1, true), new THREE.MeshStandardMaterial({ color: 0x1f2a25, roughness: 0.5, side: THREE.DoubleSide }));
+      paralume.position.set(0, 2.16, -0.22);
+      scena.add(paralume);
+    }
+    lampada.position.y = bulbo.position.y - 0.05;
+  });
 
   // ------------------------------------------------------------ la lavagna
   const telaLavagna = document.createElement('canvas');
   telaLavagna.width = 1024;
   telaLavagna.height = 448;
   const tramaLavagna = trama(telaLavagna);
+  tramaLavagna.anisotropy = 8;
   const lavagna = new THREE.Group();
-  lavagna.position.set(0, 1.705, FACCIA_Z + 0.012);
-  const cornice = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.39, 0.02), M.legno);
-  const ardesia = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.35), new THREE.MeshStandardMaterial({ map: tramaLavagna, roughness: 0.95 }));
-  ardesia.position.z = 0.0105;
+  lavagna.position.set(0, 1.715, FACCIA_Z + 0.014);
+  const cornice = ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(0.88, 0.41, 0.026, 2, 0.006)), M.legnoScuro));
+  // il gesso si deve leggere anche nel buio della cucina: la scritta tiene un po' di luce sua
+  const ardesia = new THREE.Mesh(new THREE.PlaneGeometry(0.81, 0.34), new THREE.MeshStandardMaterial({
+    map: tramaLavagna, roughness: 0.92, envMapIntensity: 0.3, emissive: 0xffffff, emissiveMap: tramaLavagna, emissiveIntensity: 0.55,
+  }));
+  ardesia.position.z = 0.0135;
+  ardesia.receiveShadow = true;
   lavagna.add(cornice, ardesia);
   scena.add(lavagna);
 
   // ------------------------------------------------------------ il faro: «pizzica qui»
   const faro = new THREE.Mesh(
-    new THREE.SphereGeometry(0.02, 14, 10),
-    new THREE.MeshBasicMaterial({ color: 0xffc24a, transparent: true, opacity: 0.85, depthTest: false, toneMapped: false }),
+    new THREE.SphereGeometry(0.02, 16, 12),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.6, 0.5), transparent: true, opacity: 0.85, depthTest: false }),
   );
   faro.renderOrder = 9;
   faro.visible = false;
@@ -452,41 +619,41 @@ export function creaScena(renderer) {
   const quadro = (file, x, y, lato, alto) => {
     caricatore.load(file, (foto) => {
       foto.colorSpace = THREE.SRGBColorSpace;
+      foto.anisotropy = 4;
       const prop = foto.image.width / foto.image.height;
       const g = new THREE.Group();
       const largo = alto * prop;
-      g.add(new THREE.Mesh(new THREE.BoxGeometry(largo + 0.05, alto + 0.05, 0.02), M.legno));
-      const f = new THREE.Mesh(new THREE.PlaneGeometry(largo, alto), new THREE.MeshStandardMaterial({ map: foto, roughness: 0.6 }));
-      f.position.z = 0.0105;
+      g.add(ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(largo + 0.07, alto + 0.07, 0.024, 2, 0.006)), M.legnoScuro)));
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(largo, alto), new THREE.MeshStandardMaterial({ map: foto, roughness: 0.35, envMapIntensity: 0.6 }));
+      f.position.z = 0.0125;
       g.add(f);
-      if (lato === 0) g.position.set(x, y, FACCIA_Z - 0.048);
+      if (lato === 0) g.position.set(x, y, FACCIA_Z + 0.013);
       else {
-        g.position.set(lato * 2.188, y, x);
+        g.position.set(lato * (STANZA.mezza - 0.013), y, x);
         g.rotation.y = -lato * Math.PI / 2;
       }
       scena.add(g);
     }, undefined, () => {});
   };
-  quadro('/img/tarcisio_e_fiore_locanda.jpg', -1.42, 1.62, 0, 0.42);
-  quadro('/img/50_anni_orezzo_tarcisio.jpg', 1.42, 1.62, 0, 0.42);
-  quadro('/img/trattoria_alpina_historical_photo.png', -0.25, 1.6, -1, 0.5);
+  quadro('/img/tarcisio_e_fiore_locanda.jpg', -1.5, 1.5, 0, 0.44);
+  quadro('/img/50_anni_orezzo_tarcisio.jpg', 1.42, 1.56, 0, 0.44);
+  quadro('/img/trattoria_alpina_historical_photo.png', -0.2, 1.6, -1, 0.52);
   caricatore.load('/img/la_penzana_logo.jpg', (logo) => {
     logo.colorSpace = THREE.SRGBColorSpace;
+    logo.anisotropy = 4;
     const prop = logo.image.width / logo.image.height;
-    const l = new THREE.Mesh(new THREE.PlaneGeometry(0.2 * Math.min(1.4, prop), 0.2 / Math.max(1, 1 / prop)), new THREE.MeshStandardMaterial({ map: logo, roughness: 0.9 }));
-    l.rotation.x = -Math.PI / 2;
-    l.position.set(0.008, 4 * 0.043 + 0.0015, 0.005);
+    const l = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.2 * Math.min(1.4, prop), 0.2 / Math.max(1, 1 / prop)).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ map: logo, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1 }),
+    );
+    l.position.set(0.008, 4 * 0.0425 + 0.0006, 0.005);
+    l.receiveShadow = true;
     cartoni.add(l);
   }, undefined, () => {});
 
-  /** Il fuoco che respira: fiamme e luce. */
+  /** Il fuoco che respira, e il faro che pulsa. */
   function aggiorna(t) {
-    for (const f of fiamme) f.material.uniforms.t.value = t;
-    const guizzo = 0.78 + 0.14 * Math.sin(t * 9.1) + 0.1 * Math.sin(t * 23.7 + 1.3) + 0.06 * Math.sin(t * 41.3);
-    luceFuoco.intensity = 3.2 * guizzo;
-    luceFuoco.position.x = -0.3 + 0.02 * Math.sin(t * 13.3);
-    brace.material.opacity = 0.55 + 0.25 * guizzo;
-    matCiocco.emissiveIntensity = 0.08 + 0.08 * guizzo;
+    fuoco.aggiorna(t);
     if (faro.visible) {
       const p = 0.5 + 0.5 * Math.sin(t * 5.2);
       faro.scale.setScalar(0.8 + 0.5 * p);
@@ -494,8 +661,22 @@ export function creaScena(renderer) {
     }
   }
 
+  /**
+   * Il telefono non regge (lo dice visore.js, un gradino alla volta): prima via le
+   * ombre del fuoco, poi quelle della lampada più piccole, poi via anche quelle.
+   */
+  function alleggerisci(gradino) {
+    if (gradino >= 2 && fuoco.faro.castShadow) fuoco.faro.castShadow = false;
+    if (gradino >= 4 && lampada.castShadow && lampada.shadow.mapSize.x > 512) {
+      lampada.shadow.mapSize.set(512, 512);
+      lampada.shadow.map?.dispose();
+      lampada.shadow.map = null;
+    }
+    if (gradino >= 5) lampada.castShadow = false;
+  }
+
   return {
-    scena, materiali: M, aggiorna, luceFuoco, lampada,
+    scena, materiali: M, aggiorna, alleggerisci, luceFuoco: fuoco.luce, lampada, fuoco,
     pentola, mestolo, ciotole, preparaCiotole, pala, campanello, faro,
     lavagna: { tela: telaLavagna, trama: tramaLavagna },
     ombra,
