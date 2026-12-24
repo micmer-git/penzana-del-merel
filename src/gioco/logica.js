@@ -429,11 +429,11 @@ export function votoCondimento(pezzi, imp, condimenti = null) {
 // ---------------------------------------------------------------- forno
 
 /**
- * Il forno, in secondi di gioco. Un forno a legna cuoce in un minuto e mezzo:
- * qui il tempo è stretto di dieci volte, le proporzioni fra cruda, giusta e
- * bruciata restano quelle.
+ * Il forno, in secondi di gioco. Un forno a legna cuoce in un minuto e mezzo: qui
+ * metà, quanto basta a stendere la pizza dopo mentre questa cuoce. Le proporzioni
+ * fra cruda, giusta e bruciata restano quelle.
  */
-export const COTTURA = { cotta: 9, giustaFino: 14, bruciata: 21 };
+export const COTTURA = { cotta: 45, giustaFino: 80, bruciata: 125 };
 
 export const FORNO = {
   boccaZ: -0.8, // la faccia del forno
@@ -441,7 +441,18 @@ export const FORNO = {
   centroZ: -1.22,
   depositoDa: -1.05, // la pizza si lascia solo oltre qui
   depositoA: -1.32,
+  fuoriDa: -0.6, // riportata fin qui la pizza è uscita dalla bocca: si serve
+  pernoZ: -0.9, // dentro la bocca il manico fa perno qui: la pala entra di sbieco
 };
+
+/**
+ * I due posti del forno: uno a destra e uno a sinistra della bocca, col fuoco in
+ * fondo al centro. La pala, entrando di sbieco, arriva a una pizza passando al più
+ * sull'orlo dell'altra: lì il piatto la scavalca (partita.js), non la attraversa.
+ */
+export const POSTI_FORNO = [{ x: 0.26, z: -1.3 }, { x: -0.26, z: -1.3 }];
+/** Il piatto della pala: mezza larghezza, quanto sporge avanti e dietro il suo centro. */
+export const LAMA = { mezza: 0.175, punta: 0.245, coda: 0.185 };
 
 /** Da 0 (cruda) a 1 (giusta) a 2 (carbone). Serve a colorarla. */
 export function livelloCottura(t) {
@@ -465,10 +476,10 @@ export function votoCottura(t) {
 }
 
 /**
- * La pala scorre nella mano: 27 cm di braccio diventano gli 83 cm che separano
- * il banco dal fondo del forno. Entra la z della mano, esce la z del piatto della
- * pala. `zRiferimento` è dove stava la mano quando l'ha presa: lì il piatto è
- * sopra il centro del banco, e tornarci vuol dire aver sfornato.
+ * La pala scorre nella mano: 31 cm di braccio diventano i 96 cm che separano il
+ * banco dal fondo del forno. Entra la z della mano, esce quanto è avanti il piatto
+ * (la sua z, finché va dritto). `zRiferimento` è dove stava la mano quando l'ha
+ * presa: lì il piatto è sopra il centro del banco.
  */
 export function zPala(zMano, zRiferimento = -0.3) {
   return limita(CENTRO.z + (zMano - zRiferimento) * 3.1, -1.38, -0.36);
@@ -480,26 +491,53 @@ export function riferimentoPala(zPresa) {
 }
 
 /**
- * Il fuoco sta da una parte: il lato della pizza che lo guarda cuoce il 30% più in
- * fretta, l'altro il 30% più piano. Per cuocerla pari il pizzaiolo la gira.
+ * Dove sta il piatto della pala, data la mano. Fuori dal forno segue la mano di
+ * lato (un po' meno di lei); dentro, il manico fa perno nella bocca: la mano a
+ * sinistra manda il piatto a destra, come una pala vera. `giro` è l'angolo del
+ * piatto (0 = dritto verso il fondo, positivo = verso destra).
+ */
+export function posaPala(xMano, zMano, zRiferimento) {
+  const avanti = zPala(zMano, zRiferimento);
+  const perno = FORNO.pernoZ;
+  if (avanti >= perno) {
+    // avvicinandosi alla bocca si stringe al centro: ai lati ci sono i piedritti
+    const t = limita((avanti - -0.62) / (perno - -0.62), 0, 1);
+    const largo = 0.16 * (1 - t * t * (3 - 2 * t));
+    const x = limita(xMano * 0.6, -largo, largo);
+    return { x, z: avanti, giro: limita(Math.atan2(x - xMano, Math.max(0.25, zMano - avanti)), -0.62, 0.62), dentro: 0 };
+  }
+  const lungo = perno - avanti;
+  const giro = limita(Math.atan2(-xMano, Math.max(0.25, zMano - perno)), -0.62, 0.62);
+  return { x: lungo * Math.sin(giro), z: perno - lungo * Math.cos(giro), giro, dentro: lungo };
+}
+
+/** Un punto (x, z) del mondo visto dal piatto della pala: `lato` di fianco, `avanti` verso la punta. */
+export function nelPiatto(pala, x, z) {
+  const dx = x - pala.x, dz = z - pala.z, s = Math.sin(pala.giro), c = Math.cos(pala.giro);
+  return { lato: dx * c + dz * s, avanti: dx * s - dz * c };
+}
+
+/** Quanto dista dal piatto (un rettangolo) un punto visto con `nelPiatto`: 0 se ci sta sopra. */
+export function dalPiatto(p) {
+  const dx = Math.max(0, Math.abs(p.lato) - LAMA.mezza);
+  const dz = Math.max(0, p.avanti - LAMA.punta, -LAMA.coda - p.avanti);
+  return Math.hypot(dx, dz);
+}
+
+/**
+ * Il fuoco sta in fondo: la metà della pizza che lo guarda cuoce il 30% più in
+ * fretta, l'altra il 30% più piano. Per cuocerla pari il pizzaiolo la gira.
  */
 export const SBILANCIO = 0.3;
 
 /**
- * Fasi dell'infornata: sullaPala → inForno → ritorno → servita (e da ritorno di
- * nuovo inForno, se la si rimette giù: è così che si gira).
- * `lati`: i secondi di forno del lato che all'inizio guardava il fuoco, e dell'altro.
- * `giri`: quante volte è stata girata di mezzo giro.
+ * Un passo di forno. `lati`: i secondi di forno della metà che all'inizio guardava
+ * il fuoco, e dell'altra. `giri`: quante volte è stata girata di mezzo giro.
  */
-export function creaInfornata() {
-  return { fase: 'sullaPala', zMin: 0, zMax: -9, pizzaZ: 0, armata: false, tForno: 0, lati: [0, 0], giri: 0 };
-}
-
-function cuoce(st, dt) {
-  st.tForno += dt;
-  const verso = st.giri % 2 === 0 ? 1 : -1;
-  st.lati[0] += dt * (1 + SBILANCIO * verso);
-  st.lati[1] += dt * (1 - SBILANCIO * verso);
+export function cuociLati(lati, giri, dt) {
+  const verso = giri % 2 === 0 ? 1 : -1;
+  lati[0] += dt * (1 + SBILANCIO * verso);
+  lati[1] += dt * (1 - SBILANCIO * verso);
 }
 
 /** Il voto della cottura contando i due lati: metà la media, metà il lato venuto peggio. */
@@ -509,53 +547,97 @@ export function votoCotturaLati(lati) {
 }
 
 /**
- * Un passo dell'infornata. `z` è il piatto della pala. Torna l'evento, se c'è:
- * 'deposta' (la pizza resta nel forno), 'ripresa' (è di nuovo sulla pala),
- * 'girata' (ripresa, portata verso la bocca e rimessa giù: ora mostra l'altro
- * lato al fuoco), 'servita'.
+ * Cosa chiede una pizza in forno: 'gira' (la metà verso il fuoco sta correndo),
+ * 'pronta' (cotta da tutte e due le parti: toglila), 'brucia', oppure null.
  */
-export function passoInfornata(st, z, dt) {
-  if (st.fase === 'sullaPala') {
-    if (z < st.zMin) st.zMin = z;
-    // si lascia tirando indietro la pala, come fa il pizzaiolo
-    if (st.zMin < FORNO.depositoDa && z > st.zMin + 0.1) {
-      st.fase = 'inForno';
-      st.pizzaZ = limita(st.zMin, FORNO.depositoA, FORNO.depositoDa);
-      st.armata = false;
-      return 'deposta';
-    }
-    return null;
-  }
-  if (st.fase === 'inForno') {
-    cuoce(st, dt);
-    if (!st.armata) {
-      if (z > FORNO.boccaZ - 0.08) st.armata = true; // la pala deve prima uscire
-    } else if (Math.abs(z - st.pizzaZ) < 0.1) {
-      st.fase = 'ritorno';
-      st.zMax = z;
-      st.zMin = z;
-      return 'ripresa';
-    }
-    return null;
-  }
-  if (st.fase === 'ritorno') {
-    if (z < FORNO.boccaZ) cuoce(st, dt); // finché è dentro, cuoce
-    if (z > -0.52) {
-      st.fase = 'servita';
-      return 'servita';
-    }
-    // zMax: fin dove è stata portata verso la bocca; zMin: quanto è stata rispinta dentro da allora
-    if (z > st.zMax) { st.zMax = z; st.zMin = z; } else if (z < st.zMin) st.zMin = z;
-    // portata verso la bocca e rispinta in fondo: tirando indietro la pala resta giù, girata
-    if (st.zMax > st.pizzaZ + 0.14 && st.zMin < FORNO.depositoDa && st.zMin < st.zMax - 0.14 && z > st.zMin + 0.1) {
-      st.fase = 'inForno';
-      st.pizzaZ = limita(st.zMin, FORNO.depositoA, FORNO.depositoDa);
-      st.armata = false;
-      st.giri++;
-      return 'girata';
-    }
-  }
+export function avvisoCottura(lati, giri = 0) {
+  const fuoco = giri % 2 === 0 ? 0 : 1;
+  const avanti = Math.max(lati[0], lati[1]), indietro = Math.min(lati[0], lati[1]);
+  if (avanti > COTTURA.giustaFino + 0.35 * (COTTURA.bruciata - COTTURA.giustaFino)) return 'brucia';
+  if (indietro >= COTTURA.cotta) return 'pronta';
+  if (lati[fuoco] >= COTTURA.cotta * 0.7 && lati[fuoco] - lati[1 - fuoco] > COTTURA.cotta * 0.2) return 'gira';
   return null;
+}
+
+/** Il posto libero più vicino a (x, z), o -1 se il forno è pieno. `forno`: un elemento per posto, nullo se libero. */
+export function postoLibero(forno, x, z) {
+  let scelto = -1, meglio = Infinity;
+  POSTI_FORNO.forEach((p, i) => {
+    if (forno[i]) return;
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < meglio) { meglio = d; scelto = i; }
+  });
+  return scelto;
+}
+
+/**
+ * La corsa di una pizza sulla pala. `fresca`: viene dal banco, cruda. Altrimenti
+ * è stata ripresa nel forno, col piatto avanti di `avanti` (metri oltre il perno).
+ */
+export function creaCorsa(avanti, fresca) {
+  return { fresca, presa: avanti, max: avanti, min: avanti };
+}
+
+/**
+ * Un passo della corsa; `avanti` è quanto il piatto è dentro il forno (z del piatto
+ * finché è fuori). Torna 'deposta' (tirando indietro la pala la pizza resta giù:
+ * se era già stata nel forno, è girata), 'fuori' (è uscita dalla bocca) o null.
+ * Si lavora in z «dritta»: più negativo = più in fondo.
+ */
+export function passoCorsa(st, z) {
+  if (st.fresca) {
+    if (z < st.min) st.min = z;
+    // si lascia tirando indietro la pala, come fa il pizzaiolo
+    return st.min < FORNO.depositoDa && z > st.min + 0.1 ? 'deposta' : null;
+  }
+  if (z > FORNO.fuoriDa) return 'fuori';
+  // max: fin dove è stata portata verso la bocca; min: quanto è stata rispinta dentro da allora
+  if (z > st.max) { st.max = z; st.min = z; } else if (z < st.min) st.min = z;
+  // portata verso la bocca e rispinta in fondo: tirando indietro la pala resta giù, girata
+  if (st.max > st.presa + 0.14 && st.min < FORNO.depositoDa && st.min < st.max - 0.14 && z > st.min + 0.1) return 'deposta';
+  return null;
+}
+
+/**
+ * Una pizza ferma (raggio r, appoggiata a quota 0) mentre il piatto della pala le
+ * scivola sotto o se ne va. `sotto`: di quanto la punta ha passato il bordo vicino
+ * (metri); `alto`: quanto è alta la faccia del piatto, alla punta, sopra il piano;
+ * `pende`: l'inclinazione del piatto (la coda più alta della punta).
+ *
+ * La pizza è un disco rigido, e fa quello che farebbe un vassoio:
+ *  - finché la punta non le è arrivata sotto il mezzo sta in bilico, col bordo
+ *    lontano sul piano e appoggiata alla punta (o al piatto sotto il bordo vicino,
+ *    se il piatto pende molto);
+ *  - passata la punta sotto il mezzo, si corica sul piatto e ne prende la pendenza.
+ * Così niente passa attraverso niente (lo conta un test). Nei primi `CUNEO`
+ * centimetri la punta smussata fa da cuneo sotto l'orlo: sale senza scatto.
+ *
+ * Torna `su` (quanto si alza il centro), `piega` (di quanto si inclina: il bordo
+ * verso la pala sale per primo) e `sopra` (0 = in bilico, 1 = tutta sul piatto).
+ */
+export const CUNEO = 0.03;
+export function adagia(sotto, r, alto, pende = 0, massimo = 0.2) {
+  if (sotto <= 0) return { su: 0, piega: 0, sopra: 0 };
+  const tp = Math.tan(pende);
+  const corda = 2 * r - sotto; // dal bordo lontano alla punta del piatto
+  const c = limita(sotto / CUNEO, 0, 1);
+  const h = alto * c * c * (3 - 2 * c);
+  let m, y0, sopra;
+  if (corda <= 0 || tp * corda <= h) {
+    // appoggiata alla punta: da in bilico (bordo lontano sul piano) a coricata sul piatto
+    const k = limita((r + 0.03 - corda) / 0.06, 0, 1);
+    sopra = corda <= 0 ? 1 : k * k * (3 - 2 * k);
+    const bilico = sopra < 1 ? h / corda : tp;
+    m = bilico + (tp - bilico) * sopra;
+    y0 = h - m * corda;
+  } else {
+    // il piatto pende più del bilico: bordo lontano sul piano, bordo vicino sul piatto
+    m = (h + tp * sotto) / (2 * r);
+    y0 = 0;
+    sopra = 0;
+  }
+  m = Math.min(m, Math.tan(massimo));
+  return { su: y0 + m * r, piega: Math.atan(m), sopra };
 }
 
 // ---------------------------------------------------------------- voto finale

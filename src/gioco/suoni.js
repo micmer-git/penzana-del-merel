@@ -156,6 +156,51 @@ export class Suoni {
     this._nota(3136, 0.9, 0.05);
   }
 
+  /** Arriva una comanda: il campanello del passe, due colpi. */
+  comanda() {
+    this._nota(1760, 0.5, 0.16);
+    this._nota(1760, 0.7, 0.16, 0.16);
+    this._nota(3520, 0.4, 0.04, 0.16);
+    this.vibra(40);
+  }
+
+  /** La pizza posata sul cotto: un tonfo sordo e il primo sfrigolio. */
+  posa() {
+    this._schiocco(190, 0.12, 0.5);
+    this._schiocco(5200, 0.35, 0.1, 0.03);
+    this.vibra(25);
+  }
+
+  /** Il forno chiama: 'gira' due note che salgono, 'pronta' tre, 'brucia' due basse che insistono. */
+  avviso(tipo) {
+    if (tipo === 'gira') {
+      this._nota(784, 0.16, 0.13);
+      this._nota(988, 0.22, 0.13, 0.12);
+      this.vibra([30, 60, 30]);
+    } else if (tipo === 'pronta') {
+      this._nota(784, 0.14, 0.14);
+      this._nota(988, 0.14, 0.14, 0.11);
+      this._nota(1319, 0.34, 0.14, 0.22);
+      this.vibra([40, 50, 40, 50, 80]);
+    } else if (tipo === 'brucia') {
+      for (let i = 0; i < 3; i++) this._nota(330, 0.2, 0.2, i * 0.24);
+      this.vibra([120, 80, 120, 80, 120]);
+    }
+  }
+
+  /** La pizza è uscita: il campanello di sala. */
+  sfornata() {
+    this.campanello();
+    this.vibra(60);
+  }
+
+  /** Il telefono che vibra, dove si può (Android): nel visore è l'unico tatto che c'è. */
+  vibra(come) {
+    try {
+      if (this.acceso && navigator.vibrate) navigator.vibrate(come);
+    } catch { /* niente vibrazione: pazienza */ }
+  }
+
   ferma() {
     if (this.ctx) this.ctx.close().catch(() => {});
     this.acceso = false;

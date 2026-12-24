@@ -177,8 +177,8 @@ export function creaFuoco(magazzino, { ombre = 1024 } = {}) {
     gruppo.add(c);
     ciocchi.push(c);
   }
-  // la legna di scorta, in fondo a destra del fuoco
-  for (const [x, z, ry, r, l, y, spacco, rotola] of [[0.36, -0.2, 0.25, 0.055, 0.38, 0, 0.5, 2.2], [0.47, -0.13, 0.18, 0.05, 0.36, 0, 0, 0], [0.41, -0.17, 0.3, 0.05, 0.34, 0.07, 0.9, 2.6]]) {
+  // la legna di scorta, accanto al fuoco contro la volta di sinistra
+  for (const [x, z, ry, r, l, y, spacco, rotola] of [[-0.4, 0.05, 0.5, 0.055, 0.3, 0, 0.5, 2.2], [-0.47, 0.13, 0.62, 0.05, 0.28, 0, 0, 0], [-0.43, 0.09, 0.55, 0.05, 0.27, 0.07, 0.9, 2.6]]) {
     const c = creaCiocco(corteccia, taglio, r, l, 0, spacco);
     c.rotation.set(Math.PI / 2, ry, rotola);
     c.position.set(x, r * (spacco ? 0.55 : 1) + y, z);

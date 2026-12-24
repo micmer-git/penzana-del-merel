@@ -10,6 +10,9 @@ import { Visore } from './visore.js';
 import { Mani } from './mani.js';
 import { Partita } from './partita.js';
 import { Suoni } from './suoni.js';
+import { Comande } from './comande.js';
+import { Effetti } from './effetti.js';
+import { Passe } from './passe.js';
 import { TESTA } from './logica.js';
 
 /** Dove stanno i file che il gioco carica da sé: wasm, modello delle mani, fotografie. */
@@ -57,7 +60,12 @@ export async function avvia({
     ]).catch(() => {});
   }
 
-  const partita = new Partita({ stanza, mani, testa: gruppoTesta, suoni, lingua, alFine, alPasso, magazzino });
+  // le comande appese al muro, le particelle (farina, vapore, fumo, faville) e il cartone dove finisce la pizza
+  const comande = new Comande(stanza.scena, { lingua, piccola, materiali: stanza.materiali });
+  const effetti = new Effetti(stanza.scena, { piccola });
+  const passe = new Passe(stanza.scena, { materiali: { cartone: stanza.materiali.cartone, logo: null } });
+  stanza.conMarchio((trama) => passe.mettiLogo(trama));
+  const partita = new Partita({ stanza, mani, testa: gruppoTesta, suoni, lingua, alFine, alPasso, magazzino, comande, effetti, passe });
 
   if (sensori) testa.avvia();
   const ascolti = [];
@@ -156,7 +164,7 @@ export async function avvia({
   else passo(1 / 60);
 
   return Object.assign(api, {
-    partita, mani, testa, visore, stanza, renderer, passo, magazzino,
+    partita, mani, testa, visore, stanza, renderer, passo, magazzino, comande, effetti, passe,
     ferma() {
       vivo = false;
       ascolti.forEach((via) => via());

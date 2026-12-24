@@ -306,16 +306,18 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   forno.add(volta);
 
   const fuoco = creaFuoco(magazzino, { ombre: ombre > 0 ? Math.max(512, ombre / 2) : 0 });
-  fuoco.gruppo.position.set(-0.3, y0, -1.5);
-  fuoco.faro.position.set(0.12, 0.27, 0.0);
-  fuoco.faro.target.position.set(0.42, -0.2, 1.2); // verso il banco, attraverso la bocca
+  // in fondo al centro: davanti, a destra e a sinistra, c'è posto per due pizze
+  fuoco.gruppo.position.set(0, y0, -1.74);
+  fuoco.faro.position.set(0, 0.27, 0.06);
+  fuoco.faro.target.position.set(0, -0.16, 1.5); // verso il banco, attraverso la bocca
   forno.add(fuoco.gruppo);
 
   // la mensola sopra il forno
   const mensola = ombreSi(new THREE.Mesh(inMetri(new RoundedBoxGeometry(1.66, 0.085, 0.24, 2, 0.01)), M.legnoScuro));
   mensola.position.set(-0.47, 1.985, FACCIA_Z + 0.12);
   forno.add(mensola);
-  for (const x of [-1.1, 0.16]) {
+  // la staffa di sinistra sta oltre la barra delle comande: davanti ai foglietti li coprirebbe
+  for (const x of [-1.24, 0.16]) {
     const reggi = ombreSi(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.18), M.ferro));
     reggi.position.set(x, 1.875, FACCIA_Z + 0.09);
     forno.add(reggi);
@@ -723,7 +725,10 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   quadro('/img/tarcisio_e_fiore_locanda.jpg', -1.5, 1.5, 0, 0.44);
   quadro('/img/50_anni_orezzo_tarcisio.jpg', 1.42, 1.56, 0, 0.44);
   quadro('/img/trattoria_alpina_historical_photo.png', -0.2, 1.6, -1, 0.52);
+  const marchio = { trama: null, quando: [] };
   caricatore.load('/img/la_penzana_logo.jpg', (logo) => {
+    marchio.trama = logo;
+    marchio.quando.forEach((fn) => fn(logo));
     logo.colorSpace = THREE.SRGBColorSpace;
     logo.anisotropy = 4;
     const prop = logo.image.width / logo.image.height;
@@ -815,6 +820,11 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
       return accendiAmbiente();
     },
     pentola, mestolo, ciotole, preparaCiotole, pala, campanello, faro,
+    /** Il marchio dei cartoni arriva dopo: `fn(trama)` viene chiamata quando c'è. */
+    conMarchio(fn) {
+      if (marchio.trama) fn(marchio.trama);
+      else marchio.quando.push(fn);
+    },
     lavagna: { tela: telaLavagna, trama: tramaLavagna },
     ombra,
   };

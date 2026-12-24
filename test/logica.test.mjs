@@ -7,7 +7,8 @@ import {
   creaSugo, terrenoSugo, versa, scorri, spalma, sugoIn, misuraSugo, votoSugo, SUGO_MINIMO, MESTOLO_ML, VERSA_ML_S,
   sullaPizza, votoCondimento,
   COTTURA, livelloCottura, statoCottura, votoCottura, votoCotturaLati, SBILANCIO,
-  zPala, riferimentoPala, creaInfornata, passoInfornata, FORNO, CENTRO,
+  zPala, riferimentoPala, creaCorsa, passoCorsa, cuociLati, avvisoCottura, postoLibero, posaPala, nelPiatto, adagia,
+  dalPiatto, CUNEO, POSTI_FORNO, LAMA, FORNO, CENTRO,
   votoFinale, fascia, R_INIZIO, R_PIZZA, R_MASSIMO, SETTORI, RICETTE, NEL_MENU, SERVIZIO,
 } from '../src/gioco/logica.js';
 
@@ -230,69 +231,154 @@ test('pala: dove la prendi è il banco, il braccio teso arriva in fondo al forno
   assert.ok(zPala(-5) >= -1.38);
 });
 
-test('infornata: dentro, lasciata, cotta, ripresa, servita', () => {
-  const st = creaInfornata();
-  const dt = 1 / 30;
-  const vai = (da, a, secondi) => {
+test('la corsa sulla pala: una pizza cruda resta nel forno solo se spinta in fondo e poi lasciata', () => {
+  const vai = (st, da, a, passi = 40) => {
     const eventi = [];
-    for (let t = 0; t <= secondi; t += dt) {
-      const e = passoInfornata(st, da + ((a - da) * t) / secondi, dt);
-      if (e) eventi.push(e);
+    for (let i = 0; i <= passi; i++) {
+      const e = passoCorsa(st, da + ((a - da) * i) / passi);
+      if (e && eventi[eventi.length - 1] !== e) eventi.push(e);
     }
     return eventi;
   };
-  // spingere solo fino alla bocca non deposita
-  assert.deepEqual(vai(-0.42, -0.9, 1), []);
-  assert.deepEqual(vai(-0.9, -0.5, 1), []);
-  assert.equal(st.fase, 'sullaPala');
-  // spingere in fondo e tirare indietro sì
-  assert.deepEqual(vai(-0.5, -1.25, 1.5), []);
-  assert.deepEqual(vai(-1.25, -0.7, 1), ['deposta']);
-  assert.ok(Math.abs(st.pizzaZ - -1.25) < 0.02);
-  // la pala che resta dentro non la riprende subito: deve prima uscire
-  const prima = st.tForno;
-  assert.deepEqual(vai(-0.7, -0.7, COTTURA.cotta), []);
-  assert.ok(st.tForno - prima > COTTURA.cotta - 0.2);
-  assert.deepEqual(vai(-0.7, -1.25, 1), ['ripresa']);
-  assert.deepEqual(vai(-1.25, -0.45, 1.2), ['servita']);
-  assert.equal(statoCottura(st.tForno), 'giusta');
+  const st = creaCorsa(CENTRO.z, true);
+  // spingere solo fino alla bocca non deposita, e nemmeno tornare indietro da lì
+  assert.deepEqual(vai(st, -0.42, -0.9), []);
+  assert.deepEqual(vai(st, -0.9, -0.5), []);
+  // una pizza cruda riportata sul banco non è «uscita dal forno»
+  assert.deepEqual(vai(st, -0.5, -0.4), []);
+  // in fondo e indietro di un palmo: resta giù
+  assert.deepEqual(vai(st, -0.4, -1.25), []);
+  assert.deepEqual(vai(st, -1.25, -1.1), ['deposta']);
 });
 
-test('infornata: girandola a metà cuoce pari, senza girarla un lato resta indietro', () => {
-  const dt = 1 / 30;
-  const vai = (st, da, a, secondi) => {
+test('la corsa sulla pala: ripresa nel forno, o esce dalla bocca o viene rimessa giù (girata)', () => {
+  const vai = (st, da, a, passi = 40) => {
     const eventi = [];
-    for (let t = 0; t <= secondi; t += dt) {
-      const e = passoInfornata(st, da + ((a - da) * t) / secondi, dt);
-      if (e) eventi.push(e);
+    for (let i = 0; i <= passi; i++) {
+      const e = passoCorsa(st, da + ((a - da) * i) / passi);
+      if (e && eventi[eventi.length - 1] !== e) eventi.push(e);
     }
     return eventi;
   };
-  const inforna = (st) => { vai(st, -0.42, -1.25, 1); assert.deepEqual(vai(st, -1.25, -0.7, 0.6), ['deposta']); };
+  // tirata dritta fuori: nessun deposito per strada, e oltre la bocca è fuori
+  const fuori = creaCorsa(-1.2, false);
+  assert.deepEqual(vai(fuori, -1.2, FORNO.fuoriDa - 0.02), []);
+  assert.deepEqual(vai(fuori, FORNO.fuoriDa - 0.02, -0.5), ['fuori']);
+  // verso la bocca, di nuovo in fondo, e via la pala: resta giù
+  const gira = creaCorsa(-1.2, false);
+  assert.deepEqual(vai(gira, -1.2, -0.98), []);
+  assert.deepEqual(vai(gira, -0.98, -1.25), []);
+  assert.deepEqual(vai(gira, -1.25, -1.1), ['deposta']);
+  // un tremito della mano (due dita avanti e indietro) non la rimette giù
+  const trema = creaCorsa(-1.2, false);
+  assert.deepEqual(vai(trema, -1.2, -1.15), []);
+  assert.deepEqual(vai(trema, -1.15, -1.24), []);
+  assert.deepEqual(vai(trema, -1.24, -1.1), []);
+});
 
-  const ferma = creaInfornata();
-  inforna(ferma);
-  vai(ferma, -0.7, -0.7, 9);
-  assert.deepEqual(vai(ferma, -0.7, -1.25, 0.6), ['ripresa']);
-  assert.deepEqual(vai(ferma, -1.25, -0.45, 0.8), ['servita']);
-  assert.ok(ferma.lati[0] > ferma.lati[1] * (1 + SBILANCIO), `il lato del fuoco ${ferma.lati[0].toFixed(1)} s, l’altro ${ferma.lati[1].toFixed(1)} s`);
-  assert.ok(Math.abs((ferma.lati[0] + ferma.lati[1]) / 2 - ferma.tForno) < 1e-9, 'in media è il tempo di forno');
+test('il forno: girandola a metà cuoce pari, senza girarla un lato resta indietro', () => {
+  const dt = 1 / 30;
+  const cuoci = (lati, giri, secondi) => { for (let t = 0; t < secondi; t += dt) cuociLati(lati, giri, dt); };
+  const ferma = [0, 0];
+  cuoci(ferma, 0, COTTURA.cotta);
+  assert.ok(ferma[0] > ferma[1] * (1 + SBILANCIO), `la metà verso il fuoco ${ferma[0].toFixed(1)} s, l’altra ${ferma[1].toFixed(1)} s`);
+  assert.ok(Math.abs((ferma[0] + ferma[1]) / 2 - COTTURA.cotta) < 0.1, 'in media è il tempo di forno');
+  const girata = [0, 0];
+  cuoci(girata, 0, COTTURA.cotta * 0.6);
+  assert.equal(avvisoCottura(girata, 0), 'gira', 'a metà cottura il forno chiede di girarla');
+  assert.equal(avvisoCottura(girata, 1), null, 'appena girata non lo chiede più');
+  cuoci(girata, 1, COTTURA.cotta * 0.6);
+  assert.ok(Math.abs(girata[0] - girata[1]) < 0.5, `pari: ${girata[0].toFixed(1)} e ${girata[1].toFixed(1)} s`);
+  assert.equal(avvisoCottura(girata, 1), 'pronta');
+  assert.ok(votoCotturaLati(girata) > votoCotturaLati(ferma) + 8, `${votoCotturaLati(girata)} contro ${votoCotturaLati(ferma)}`);
+  assert.equal(votoCotturaLati([COTTURA.cotta + 2, COTTURA.cotta + 2]), 100);
+  // dimenticata: prima chiede di toglierla, poi brucia
+  cuoci(girata, 1, COTTURA.bruciata - COTTURA.cotta);
+  assert.equal(avvisoCottura(girata, 1), 'brucia');
+  // c'è il tempo di stendere la pizza dopo: almeno mezzo minuto fra «pronta» e «brucia»
+  const lenta = [0, 0];
+  let pronta = -1, brucia = -1;
+  for (let t = 0; t < 200 && brucia < 0; t += dt) {
+    cuociLati(lenta, t < COTTURA.cotta * 0.7 ? 0 : 1, dt);
+    const a = avvisoCottura(lenta, 1);
+    if (a === 'pronta' && pronta < 0) pronta = t;
+    if (a === 'brucia') brucia = t;
+  }
+  assert.ok(pronta > 0 && brucia - pronta > 30, `pronta a ${pronta.toFixed(0)} s, brucia a ${brucia.toFixed(0)} s`);
+});
 
-  const girata = creaInfornata();
-  inforna(girata);
-  vai(girata, -0.7, -0.7, 4.2);
-  assert.deepEqual(vai(girata, -0.7, -1.25, 0.6), ['ripresa']);
-  // verso la bocca, di nuovo in fondo, e via la pala: resta giù girata
-  assert.deepEqual(vai(girata, -1.25, -0.95, 0.4), []);
-  assert.deepEqual(vai(girata, -0.95, -1.25, 0.4), []);
-  assert.deepEqual(vai(girata, -1.25, -0.7, 0.6), ['girata']);
-  assert.equal(girata.giri, 1);
-  vai(girata, -0.7, -0.7, 4.2);
-  assert.deepEqual(vai(girata, -0.7, -1.25, 0.6), ['ripresa']);
-  assert.deepEqual(vai(girata, -1.25, -0.45, 0.8), ['servita']);
-  assert.ok(Math.abs(girata.lati[0] - girata.lati[1]) < 1.6, `pari: ${girata.lati[0].toFixed(1)} e ${girata.lati[1].toFixed(1)} s`);
-  assert.ok(votoCotturaLati(girata.lati) > votoCotturaLati(ferma.lati) + 8, `${votoCotturaLati(girata.lati)} contro ${votoCotturaLati(ferma.lati)}`);
-  assert.equal(votoCotturaLati([11, 11]), 100);
+test('i due posti del forno: la pala arriva a uno senza passare sopra il mezzo dell’altro, e non tocca i piedritti', () => {
+  assert.equal(postoLibero([null, null], 0.2, -1.3), 0);
+  assert.equal(postoLibero([null, null], -0.2, -1.3), 1);
+  assert.equal(postoLibero([{}, null], 0.2, -1.3), 1, 'occupato quello vicino, va nell’altro');
+  assert.equal(postoLibero([{}, {}], 0, -1.3), -1);
+  const [destra, sinistra] = POSTI_FORNO;
+  assert.ok(Math.hypot(destra.x - sinistra.x, destra.z - sinistra.z) >= 2 * R_MASSIMO + 0.02, 'due pizze stese al massimo non si toccano');
+  for (const [posto, altro] of [[destra, sinistra], [sinistra, destra]]) {
+    // la mano che porta il piatto su quel posto: si cerca, come fa chi gioca guardando la pala
+    let meglio = null;
+    for (let x = -0.3; x <= 0.3; x += 0.005) for (let z = -0.72; z <= -0.3; z += 0.005) {
+      const q = posaPala(x, z, -0.3);
+      const d = Math.hypot(q.x - posto.x, q.z - posto.z);
+      if (!meglio || d < meglio.d) meglio = { d, x, z };
+    }
+    assert.ok(meglio.d < 0.02, `il piatto arriva sul posto (scarto ${(meglio.d * 100).toFixed(1)} cm)`);
+    assert.ok(Math.sign(meglio.x) === -Math.sign(posto.x), 'la mano da una parte, il piatto dall’altra: il manico fa perno nella bocca');
+    assert.ok(Math.abs(meglio.x) < 0.25 && meglio.z > -0.72, `con la mano a portata di braccio (${meglio.x.toFixed(2)}, ${meglio.z.toFixed(2)})`);
+    // lungo tutta la spinta, con la mano che va dritta verso quel punto
+    for (let k = 0; k <= 1; k += 0.01) {
+      const q = posaPala(meglio.x * k, -0.3 + (meglio.z + 0.3) * k, -0.3);
+      // la pizza dell'altro posto, vista dal piatto: deve restare fuori dal suo rettangolo
+      const p = nelPiatto(q, altro.x, altro.z);
+      // al più le sfiora l'orlo (e lì la partita fa scavalcare il piatto): mai sopra il suo mezzo
+      assert.ok(dalPiatto(p) > 0.14, `a ${Math.round(k * 100)}% della spinta il piatto passa sull’altra pizza (a ${(dalPiatto(p) * 100).toFixed(1)} cm dal suo centro)`);
+      // gli angoli del piatto dentro lo spessore della bocca (da z −0.80 a −0.96, larga ±0.27)
+      const s = Math.sin(q.giro), c = Math.cos(q.giro);
+      for (const [lato, avanti] of [[-LAMA.mezza, LAMA.punta], [LAMA.mezza, LAMA.punta], [-LAMA.mezza, -LAMA.coda], [LAMA.mezza, -LAMA.coda]]) {
+        const x = q.x + lato * c + avanti * s, z = q.z + lato * s - avanti * c;
+        if (z < FORNO.boccaZ && z > FORNO.boccaZ - 0.16) assert.ok(Math.abs(x) < 0.27, `a ${Math.round(k * 100)}% un angolo del piatto entra nel piedritto (x ${x.toFixed(3)}, z ${z.toFixed(3)})`);
+      }
+    }
+  }
+  // la pala è continua dove comincia a far perno: niente scatto entrando nella bocca
+  for (const x of [-0.15, 0, 0.12]) {
+    let prima = null;
+    for (let z = -0.3; z > -0.7; z -= 0.002) {
+      const q = posaPala(x, z, -0.3);
+      if (prima) assert.ok(Math.hypot(q.x - prima.x, q.z - prima.z) < 0.012 && Math.abs(q.giro - prima.giro) < 0.03, `scatto a z mano ${z.toFixed(3)}`);
+      prima = q;
+    }
+  }
+});
+
+test('la pizza col piatto sotto: sta in bilico, poi si corica, e il piatto non la attraversa mai', () => {
+  const alto = 0.0135;
+  assert.deepEqual(adagia(-0.01, 0.165, alto), { su: 0, piega: 0, sopra: 0 });
+  for (const r of [0.15, 0.165, 0.19]) for (const pende of [0, 0.03, 0.06, 0.1]) {
+    const tp = Math.tan(pende);
+    let prima = adagia(0, r, alto, pende);
+    for (let sotto = 0.002; sotto <= 2 * r + 0.1; sotto += 0.002) {
+      const a = adagia(sotto, r, alto, pende);
+      const dove = `r ${r}, pende ${pende}, sotto ${sotto.toFixed(3)}`;
+      const m = Math.tan(a.piega), corda = 2 * r - sotto;
+      const lontano = a.su - m * r; // il bordo lontano
+      assert.ok(lontano >= -1e-9, `${dove}: il bordo lontano affonda nel piano di ${(-lontano * 1000).toFixed(2)} mm`);
+      assert.ok(Math.abs(a.su - prima.su) < 0.004 && Math.abs(a.piega - prima.piega) < 0.02, `${dove}: scatto (${prima.su.toFixed(4)} → ${a.su.toFixed(4)} m, ${prima.piega.toFixed(3)} → ${a.piega.toFixed(3)} rad)`);
+      if (sotto >= CUNEO) {
+        // sopra la punta (se la punta è sotto il disco) e sopra il piatto sotto il bordo vicino: mai dentro
+        if (corda > 0) assert.ok(lontano + m * corda >= alto - 1e-9, `${dove}: la punta buca la pizza di ${((alto - lontano - m * corda) * 1000).toFixed(2)} mm`);
+        const vicino = lontano + m * 2 * r, piatto = alto + tp * Math.min(sotto, 2 * r + 0.0) + (corda < 0 ? tp * 0 : 0);
+        assert.ok(vicino >= piatto - 1e-9 || corda < 0, `${dove}: il piatto buca il bordo vicino di ${((piatto - vicino) * 1000).toFixed(2)} mm`);
+      }
+      // coricata: alla quota e con la pendenza del piatto sotto il suo centro
+      if (a.sopra === 1) {
+        assert.ok(Math.abs(a.piega - pende) < 1e-9, `${dove}: coricata prende la pendenza del piatto`);
+        assert.ok(Math.abs(a.su - (alto + tp * (r - corda))) < 1e-9, `${dove}: e sta sulla sua faccia`);
+      }
+      prima = a;
+    }
+    assert.equal(prima.sopra, 1);
+  }
 });
 
 test('voto finale: i pesi fanno cento e le fasce sono quattro', () => {

@@ -307,7 +307,7 @@ export class Pizza {
         vec3 pzRosso = mix(mix(diffuseColor.rgb, pzPom * vec3(1.2, 1.1, 1.0), 0.8), pzPieno, pzDenso);
         vec3 pzCrudo = mix(diffuseColor.rgb, pzRosso, pzCopre);
         // ---- la cottura: il lato verso il fuoco è più avanti dell'altro
-        float pzVerso = clamp(0.5 - pzDal.x / 0.26, 0.0, 1.0);
+        float pzVerso = clamp(0.5 - pzDal.y / 0.26, 0.0, 1.0);
         float pzLivello = mix(uLivelli.y, uLivelli.x, pzVerso);
         float pzCotta = smoothstep(0.06, 1.0, min(pzLivello, 1.0));
         vec4 pzDatiCotta = texture2D(tCottaDati, vMapUv);
@@ -383,7 +383,7 @@ export class Pizza {
   /** Quanto ha cotto (0..1) il punto che sta in quella direzione. */
   _cottoVerso(x, z) {
     const m = this._m;
-    const verso = Math.min(1, Math.max(0, 0.5 - x / 0.26));
+    const verso = Math.min(1, Math.max(0, 0.5 - z / 0.26)); // il fuoco è in fondo: cuoce prima la metà dietro
     return m.l1 + (m.l0 - m.l1) * verso;
   }
 
@@ -635,7 +635,7 @@ export class Pizza {
     this.aggiornaForma();
     const fuse = !!this._cotta.fuse;
     for (const p of this.pezzi) {
-      const verso = Math.min(1, Math.max(0, 0.5 - p.x / 0.26));
+      const verso = Math.min(1, Math.max(0, 0.5 - p.z / 0.26));
       const livello = l1 + (l0 - l1) * verso;
       cuociPezzo(p.mesh, livello);
       p.mesh.position.y = this.altezzaIn(p.x, p.z) + p.dy;

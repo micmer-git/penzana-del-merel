@@ -101,7 +101,8 @@ async function apri(coda, larga = 1280, alta = 720, conChi = browser, densita = 
   return { pagina, errori };
 }
 // senza scheda grafica ogni fotogramma disegnato costa: si disegna solo per le foto
-const foto = async (pagina, nome) => {
+// `vista`: da dove e verso dove guarda la fotografia da vicino ({ da, a, campo }); senza, punta la pizza sul banco
+const foto = async (pagina, nome, vista = null) => {
   if (!cartellaFoto) return;
   await pagina.evaluate(async () => {
     const g = window.__manipasta;
@@ -114,13 +115,22 @@ const foto = async (pagina, nome) => {
   await pagina.screenshot({ path: join(cartellaFoto, `${nome}.png`) });
   if (!process.argv.includes('--vicino')) return;
   // la stessa scena da vicino, puntata sulla pizza: per giudicare la resa, non per la prova
-  await pagina.evaluate(() => {
+  await pagina.evaluate((vista) => {
     const g = window.__manipasta;
     const vera = g.visore.mono;
     const v = (g._vicino = g._vicino || new vera.constructor(40, vera.aspect, 0.02, 30));
-    const p = g.partita.pizza.gruppo.position;
-    v.position.set(p.x + 0.07, p.y + 0.22, p.z + 0.27);
-    v.lookAt(p.x, p.y + 0.01, p.z);
+    if (vista) {
+      v.fov = vista.campo || 40;
+      v.updateProjectionMatrix();
+      v.position.set(...vista.da);
+      v.lookAt(...vista.a);
+    } else {
+      const p = g.partita.pizza ? g.partita.pizza.gruppo.position : { x: 0, y: 1.08, z: -0.42 };
+      v.fov = 40;
+      v.updateProjectionMatrix();
+      v.position.set(p.x + 0.07, p.y + 0.22, p.z + 0.27);
+      v.lookAt(p.x, p.y + 0.01, p.z);
+    }
     v.updateMatrixWorld(true);
     g.visore.mono = v;
     g.disegna = true;
@@ -128,7 +138,7 @@ const foto = async (pagina, nome) => {
     g.passo(0);
     g.disegna = false;
     g.visore.mono = vera;
-  });
+  }, vista);
   await pagina.addStyleTag({ content: '.mip-cartello,.mip-esci,.mip-stato{visibility:hidden}' });
   await pagina.screenshot({ path: join(cartellaFoto, `${nome}-vicino.jpg`), type: 'jpeg', quality: 88 });
   await pagina.addStyleTag({ content: '.mip-cartello,.mip-esci,.mip-stato{visibility:visible}' });
@@ -143,8 +153,12 @@ try {
   await pagina.evaluate(() => {
     const g = window.__manipasta;
     const P = (window.__prova = { g, dt: 1 / 30, scarto: {} });
+    P.guarda = null; // se c'è, gira dopo ogni passo: è così che si misura chi passa attraverso chi
     P.passi = (n) => {
-      for (let i = 0; i < n; i++) g.passo(P.dt);
+      for (let i = 0; i < n; i++) {
+        g.passo(P.dt);
+        if (P.guarda) P.guarda();
+      }
     };
     // quanto dista il pizzico dal palmo nella mano finta, aperta e chiusa
     for (const chiusa of [0, 1]) {
@@ -167,9 +181,32 @@ try {
         const f = k / n;
         P.pizzico(i, [da[0] + (p[0] - da[0]) * f, da[1] + (p[1] - da[1]) * f, da[2] + (p[2] - da[2]) * f], chiusa);
         g.passo(P.dt);
+        if (P.guarda) P.guarda();
       }
     };
     P.fermo = (i, chiusa, secondi) => P.vai(i, g.mani.mani[i].pizzico.toArray(), chiusa, secondi);
+    /** Porta il lavoro sul banco fino a «inforna»: il sugo steso e i pezzi lasciati cadere al loro posto. */
+    P.sbriga = (l) => {
+      const p = g.partita;
+      g.mani.finta(0, { palmo: [0.3, 1.4, -0.25], chiusa: 0 });
+      for (let i = 0; i < 6 && p.fase === 'stendi'; i++) g.passo(1 / 30);
+      if (p.fase === 'sugo') {
+        for (let k = 0; k < 60; k++) l.pizza.versaSugo(0.125 * Math.sqrt(k / 60) * Math.cos(k * 2.39996), 0.125 * Math.sqrt(k / 60) * Math.sin(k * 2.39996), 1.5);
+        p._copertura = 1;
+        p._fase(l, 'condisci');
+      }
+      const c0 = l.pizza.gruppo.position;
+      let n = 0;
+      for (const c of l.ricetta.condimenti) {
+        for (const b of p.mondo.corpi.filter((k) => k.dati && k.dati.tipo === c.tipo).slice(0, c.pezzi)) {
+          const a = n * 2.39996, rr = 0.025 + 0.1 * Math.sqrt(((n * 7) % 19) / 19);
+          b.p[0] = c0.x + rr * Math.cos(a); b.p[2] = c0.z + rr * Math.sin(a); b.p[1] = 1.08 + 0.06 + 0.004 * n;
+          b.v[0] = b.v[1] = b.v[2] = 0; b.fermo = false; b.tFermo = 0;
+          n++;
+        }
+      }
+      for (let i = 0; i < 240 && p.fase === 'condisci'; i++) g.passo(1 / 60);
+    };
     P.via = (i) => {
       g.mani.finta(i, null);
       P.passi(15);
@@ -318,36 +355,189 @@ try {
   });
   controlla('la mano si ferma sulla pizza invece di passarci dentro', mani.basso > 0.004, `il punto più basso sta ${(mani.basso * 1000).toFixed(0)} mm sopra`);
 
-  // 4 · inforna
-  const infornata = await pagina.evaluate(() => {
-    const P = window.__prova, { g } = P;
+  // 4 · inforna: il piatto va sotto la pizza, e niente passa attraverso niente
+  await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    const pala = g.stanza.pala;
+    const v = pala.position.clone();
+    /** Di quanto il piatto della pala è dentro la pizza del lavoro `l` (metri; 0 = non la tocca). */
+    P.buca = (l) => {
+      const gr = l.pizza.gruppo, imp = l.pizza.impasto;
+      pala.updateMatrixWorld(true);
+      gr.updateMatrixWorld(true);
+      const inv = pala.matrixWorld.clone().invert();
+      const r = imp.raggi.reduce((a, b) => a + b, 0) / imp.raggi.length;
+      let peggio = 0;
+      // fino a 2,5 cm dall'orlo: più in là c'è il cornicione tondo, e la punta smussata gli fa da cuneo
+      for (let a = 0; a < 24; a++) for (const k of [0, 0.3, 0.6, 0.85]) {
+        // un punto del fondo della pizza, visto dal piatto (che va da −4 a +6 mm, largo 35 cm)
+        v.set(Math.cos(a * 0.2618) * r * k, 0, Math.sin(a * 0.2618) * r * k).applyMatrix4(gr.matrixWorld).applyMatrix4(inv);
+        if (Math.abs(v.x) < 0.17 && v.z > -0.24 && v.z < 0.18) peggio = Math.max(peggio, Math.min(0.006 - v.y, v.y + 0.012 + 0.004));
+      }
+      return peggio;
+    };
+    /** Di quanto il piatto è dentro il banco o la soglia del forno. */
+    P.affonda = () => {
+      pala.updateMatrixWorld(true);
+      let peggio = -1;
+      for (const [x, z] of [[-0.175, -0.245], [0.175, -0.245], [-0.175, 0.185], [0.175, 0.185], [0, -0.245], [0, 0]]) {
+        v.set(x, -0.004, z).applyMatrix4(pala.matrixWorld);
+        const piano = v.z < -0.66 && Math.abs(v.x) < 0.42 ? 1.2 : 1.08;
+        peggio = Math.max(peggio, piano - v.y);
+      }
+      return peggio;
+    };
+    /** Di quanto un angolo del piatto è dentro i piedritti della bocca (larga 54 cm, profonda da −0,80 a −0,96). */
+    P.piedritti = () => {
+      let peggio = 0;
+      for (const [x, z] of [[-0.175, -0.245], [0.175, -0.245], [-0.175, 0.185], [0.175, 0.185]]) {
+        v.set(x, 0, z).applyMatrix4(pala.matrixWorld);
+        if (v.z < -0.8 && v.z > -0.96) peggio = Math.max(peggio, Math.abs(v.x) - 0.27);
+      }
+      return peggio;
+    };
+    P.peggio = { buca: 0, affonda: -1, piedritti: 0, dove: '', tappa: '' };
+    P.guarda = () => {
+      if (p.pala.mano < 0 && !p.pala.torna) return;
+      for (const l of p.lavori) {
+        if (!l.pizza || l.stato === 'servita' || l.stato === 'attesa') continue;
+        const b = P.buca(l);
+        if (b > P.peggio.buca) Object.assign(P.peggio, { buca: b, dove: `${P.peggio.tappa} (${l.ricetta.id}, ${l.stato})` });
+      }
+      // dalla parete alla mano la pala vola alta: il banco e la bocca si misurano da quando è arrivata
+      if (p.pala.mano >= 0 && p.pala.presa >= 1) {
+        const a = P.affonda(), b = P.piedritti();
+        if (a > P.peggio.affonda) Object.assign(P.peggio, { affonda: a, doveAffonda: P.peggio.tappa });
+        if (b > P.peggio.piedritti) Object.assign(P.peggio, { piedritti: b, dovePiedritti: P.peggio.tappa });
+      }
+    };
+    /** La mano che porta il piatto sopra un posto del forno: il manico fa perno nella bocca. */
+    P.manoPer = (posto, quanto = 1) => {
+      const perno = -0.9;
+      const lungo = Math.min(0.478, Math.hypot(posto.x, posto.z - perno)) * quanto;
+      const hz = p.pala.zRif + (perno - lungo + 0.42) / 3.1;
+      const giro = Math.atan2(posto.x, perno - posto.z);
+      return [-Math.tan(giro) * Math.max(0.25, hz - perno), 1.32, hz];
+    };
+    /** La mano che tiene il piatto dritto a `z` (fuori dal forno o appena dentro la bocca). */
+    P.manoA = (z) => [0, 1.32, p.pala.zRif + (z + 0.42) / 3.1];
+  });
+  await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    const l = p.banco;
+    P.peggio.tappa = 'il piatto va sotto la pizza sul banco';
     const presa = g.stanza.pala.userData.presa.toArray();
     P.pizzico(0, presa, 0);
     P.passi(4);
     P.fermo(0, 1, 0.2);
-    const presaOk = g.partita.manoPala === 0;
-    P.vai(0, [0.05, 1.3, -0.3], 1, 0.8);
-    P.fermo(0, 1, 0.5);
-    const sullaPala = g.partita.pizza.gruppo.position.toArray();
-    P.vai(0, [0.02, 1.32, -0.58], 1, 1.5);
-    P.fermo(0, 1, 0.3);
-    const inFondo = g.partita._zPala;
-    P.vai(0, [0.02, 1.32, -0.4], 1, 0.8);
-    P.fermo(0, 1, 0.4);
-    return { presaOk, sullaPala, inFondo, fase: g.partita.fase, pizzaZ: g.partita.pizza.gruppo.position.z };
+    const presaOk = p.pala.mano === 0 && p.pala.carico === l;
+    // a metà dell'arrivo il piatto è per metà sotto: la pizza sta appoggiata, da una parte sul banco e dall'altra sul piatto
+    P.vai(0, P.manoA(-0.42), 1, 0.3);
+    const aMeta = { piega: l.pizza.gruppo.rotation.x, y: l.pizza.gruppo.position.y - 1.08, presa: p.pala.presa };
+    P.memo = { l, presaOk, aMeta };
   });
-  controlla('la pala si prende', infornata.presaOk);
-  controlla('la pizza sale sulla pala', Math.abs(infornata.sullaPala[2] - -0.48) < 0.12, `z ${infornata.sullaPala[2].toFixed(2)}`);
-  controlla('la pala arriva in fondo al forno', infornata.inFondo < -1.15, `z ${infornata.inFondo.toFixed(2)}`);
-  controlla('tirando indietro la pizza resta dentro', infornata.fase === 'cuoci' && infornata.pizzaZ < -1.05, `fase ${infornata.fase}, pizza a z ${infornata.pizzaZ.toFixed(2)}`);
-
-  // 5 · cuoce e sforna
+  await foto(pagina, '4b-pala-sotto', { da: [0.5, 1.2, -0.2], a: [0, 1.09, -0.36], campo: 44 });
   await pagina.evaluate(() => {
-    const P = window.__prova, { g } = P;
-    g.testa.beccheggio = -0.16; // si guarda nel forno
-    P.fermo(0, 1, 4.2);
+    const P = window.__prova, { g } = P, p = g.partita;
+    const { l } = P.memo;
+    P.fermo(0, 1, 0.9);
+    const sullaPala = l.pizza.gruppo.position.toArray();
+    const piatto = g.stanza.pala.position.toArray();
+    P.peggio.tappa = 'dal banco alla bocca';
+    P.vai(0, P.manoA(-0.86), 1, 1.0);
+    P.peggio.tappa = 'dentro il forno, verso destra';
+    P.vai(0, P.manoPer(p.postiForno[0]), 1, 1.0);
+    P.fermo(0, 1, 0.3);
+    const inFondo = { x: p.pala.x, z: p.pala.z, giro: p.pala.giro, mano: g.mani.mani[0].pizzico.toArray() };
+    Object.assign(P.memo, { sullaPala, piatto, inFondo });
   });
-  await foto(pagina, '5-in-forno');
+  await foto(pagina, '4c-sulla-pala-in-forno', { da: [-0.12, 1.5, -0.62], a: [0.2, 1.21, -1.25], campo: 50 });
+  const infornata = await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    const { l, presaOk, aMeta, sullaPala, piatto, inFondo } = P.memo;
+    P.peggio.tappa = 'la pala si ritira e lascia la pizza';
+    P.vai(0, P.manoPer(p.postiForno[0], 0.55), 1, 0.7);
+    P.fermo(0, 1, 0.5);
+    const lasciata = { stato: l.stato, posto: l.posto, x: l.pizza.gruppo.position.x, z: l.pizza.gruppo.position.z, y: l.pizza.gruppo.position.y - 1.2 };
+    P.vai(0, P.manoA(-0.5), 1, 0.9);
+    // a mano aperta, vuota e fuori dal forno, la pala torna alla parete
+    P.fermo(0, 0, 1.2);
+    return { presaOk, aMeta, sullaPala, piatto, inFondo, lasciata, posata: p.pala.mano < 0, banco: p.banco && p.banco.ricetta.id, fase: p.fase, peggio: { ...P.peggio } };
+  });
+  controlla('la pala si prende, e la pizza è sua', infornata.presaOk);
+  controlla('il piatto le va sotto: a metà la pizza è appoggiata di sbieco, non attraversata', Math.abs(infornata.aMeta.piega) > 0.01 && infornata.aMeta.y > 0.003, `presa al ${(infornata.aMeta.presa * 100).toFixed(0)}%, inclinata di ${(infornata.aMeta.piega * 57.3).toFixed(1)}°, centro a ${(infornata.aMeta.y * 1000).toFixed(0)} mm`);
+  controlla('la pizza sale sulla pala', Math.hypot(infornata.sullaPala[0] - infornata.piatto[0], infornata.sullaPala[2] - infornata.piatto[2]) < 0.03 && infornata.sullaPala[1] > 1.08 + 0.1, `a ${infornata.sullaPala.map((n) => n.toFixed(2))}`);
+  controlla('mano a sinistra, piatto a destra: arriva sul posto di destra', Math.hypot(infornata.inFondo.x - 0.26, infornata.inFondo.z + 1.3) < 0.04 && infornata.inFondo.mano[0] < -0.1, `piatto a (${infornata.inFondo.x.toFixed(2)}, ${infornata.inFondo.z.toFixed(2)}), mano a x ${infornata.inFondo.mano[0].toFixed(2)}`);
+  controlla('tirando indietro la pizza resta sul cotto', infornata.lasciata.stato === 'forno' && infornata.lasciata.posto === 0 && Math.abs(infornata.lasciata.y) < 0.02, JSON.stringify(infornata.lasciata));
+  controlla('a mano aperta la pala torna alla parete', infornata.posata);
+  controlla('intanto sul banco è arrivata la comanda dopo', infornata.banco === 'prosciutto' && infornata.fase === 'stendi', `${infornata.banco}, ${infornata.fase}`);
+  await foto(pagina, '5-in-forno', { da: [0, 1.5, -0.6], a: [0.1, 1.2, -1.3], campo: 50 });
+
+  // il campanello: la comanda dopo arriva subito (fino a tre aperte), e alla quarta dice di no
+  const squillo = await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    const aperte = () => p.lavori.filter((x) => x.stato !== 'servita').map((x) => `${x.ricetta.id}:${x.stato}`);
+    const suona = () => {
+      const c = g.stanza.campanello.position;
+      P.vai(0, [c.x, 1.08 + 0.2, c.z], 0, 0.4);
+      P.vai(0, [c.x, 1.08 + 0.07, c.z], 0, 0.3);
+      P.fermo(0, 1, 0.2);
+      P.vai(0, [c.x, 1.08 + 0.2, c.z], 0, 0.3);
+    };
+    const prima = aperte();
+    suona();
+    const dopo = aperte();
+    P.fermo(0, 0, 1.6);
+    suona();
+    const ancora = aperte();
+    // si guardano le comande appese, a sinistra della lavagna
+    g.testa.imbardata = 0.72;
+    g.testa.beccheggio = 0.3;
+    P.passi(2);
+    return { prima, dopo, ancora, nota: p.nota, troppe: p.T.troppe };
+  });
+  controlla('il campanello chiama subito un’altra comanda', squillo.prima.length === 2 && squillo.dopo.length === 3, `${squillo.prima.join(' ')} → ${squillo.dopo.join(' ')}`);
+  controlla('con tre comande aperte il campanello dice di aspettare', squillo.ancora.length === 3 && squillo.nota === squillo.troppe, `${squillo.ancora.length} aperte, «${squillo.nota}»`);
+  await foto(pagina, '5a-comande', { da: [-0.62, 1.82, -0.28], a: [-0.845, 1.9, -0.79], campo: 58 });
+  await pagina.evaluate(() => {
+    const { g } = window.__prova;
+    g.testa.imbardata = 0;
+    g.testa.beccheggio = -0.58;
+  });
+
+  // 5 · due pizze in forno: la seconda va a sinistra, senza passare sulla prima
+  const due = await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    const l = p.banco;
+    // la seconda è pronta da infornare (stesa, sugo e pezzi li ha già provati la Margherita)
+    const imp = l.pizza.impasto;
+    for (let i = 0; i < imp.raggi.length; i++) imp.raggi[i] = 0.165;
+    l.pizza.aggiornaForma?.();
+    P.sbriga(l);
+    const pronta = p.fase;
+    P.peggio.tappa = 'la seconda: sotto la pizza sul banco';
+    P.pizzico(0, g.stanza.pala.userData.presa.toArray(), 0);
+    P.passi(4);
+    P.fermo(0, 1, 0.2);
+    P.vai(0, P.manoA(-0.42), 1, 1.2);
+    P.peggio.tappa = 'la seconda: dal banco alla bocca';
+    P.vai(0, P.manoA(-0.86), 1, 1.0);
+    P.peggio.tappa = 'la seconda: dentro, verso sinistra, con la prima a destra';
+    P.vai(0, P.manoPer(p.postiForno[1]), 1, 1.0);
+    P.fermo(0, 1, 0.3);
+    const alza = p.pala.alza;
+    P.peggio.tappa = 'la seconda: la pala si ritira';
+    P.vai(0, P.manoPer(p.postiForno[1], 0.55), 1, 0.7);
+    P.fermo(0, 1, 0.5);
+    g.testa.beccheggio = -0.16; // si guarda nel forno
+    P.passi(2);
+    const forno = p.forno.map((x) => x && { id: x.ricetta.id, x: x.pizza.gruppo.position.x, z: x.pizza.gruppo.position.z });
+    return { pronta, forno, alza, distanti: forno[0] && forno[1] ? Math.hypot(forno[0].x - forno[1].x, forno[0].z - forno[1].z) : 0, peggio: { ...P.peggio } };
+  });
+  controlla('la seconda comanda arriva al forno', due.pronta === 'inforna', due.pronta);
+  controlla('due pizze nel forno, una per parte', !!due.forno[0] && !!due.forno[1] && due.forno[0].id === 'margherita' && due.forno[1].id === 'prosciutto' && due.forno[0].x > 0.2 && due.forno[1].x < -0.2, JSON.stringify(due.forno));
+  controlla('non si toccano', due.distanti > 0.34, `${(due.distanti * 100).toFixed(0)} cm fra i centri`);
+  await foto(pagina, '5b-due-in-forno', { da: [0, 1.52, -0.62], a: [0, 1.2, -1.3], campo: 56 });
   if (arg('copertina')) {
     await pagina.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
     await pagina.addStyleTag({ content: '.mip-cartello,.mip-esci,.mip-stato{display:none!important}' });
@@ -380,59 +570,128 @@ try {
     await pagina.evaluate(() => window.dispatchEvent(new Event('resize')));
     console.log(`  copertina scritta in ${arg('copertina')}`);
   }
-  const sfornata = await pagina.evaluate(() => {
-    const P = window.__prova, { g } = P;
-    // a metà la riprende, la porta verso la bocca e la rimette giù: si gira
-    const primaDelGiro = g.partita.infornata.lati.slice();
-    P.vai(0, [0.02, 1.32, -0.58], 1, 0.9);
-    P.fermo(0, 1, 0.3);
-    const ripresaPerGirare = g.partita.fase;
-    P.vai(0, [0.02, 1.32, -0.5], 1, 0.5);
-    P.vai(0, [0.02, 1.32, -0.6], 1, 0.5);
-    P.vai(0, [0.02, 1.32, -0.4], 1, 0.7);
-    P.fermo(0, 1, 0.6);
-    const girata = { fase: g.partita.fase, giri: g.partita.infornata.giri, giro: g.partita.pizza.gruppo.rotation.y };
-    // l'altro lato recupera
-    let attesa = 0;
-    while (g.partita.infornata.lati[1] < 10.2 && attesa < 12) { P.fermo(0, 1, 0.2); attesa += 0.2; }
-    const lati = g.partita.infornata.lati.slice();
-    P.vai(0, [0.02, 1.32, -0.6], 1, 1.0);
-    P.fermo(0, 1, 0.3);
-    const ripresa = g.partita.fase;
-    P.vai(0, [0.02, 1.3, -0.26], 1, 1.2);
-    P.fermo(0, 1, 0.9);
-    g.testa.beccheggio = -0.52;
-    P.passi(30);
-    return { primaDelGiro, ripresaPerGirare, girata, lati, ripresa, fase: g.partita.fase, voti: g.partita.voti, pizza: g.partita.pizza.gruppo.position.toArray() };
+
+  // 6 · cuoce: il fuoco è in fondo, a metà si gira, poi fuori nel cartone
+  await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    const l = p.forno[0];
+    const cotta = 45; // COTTURA.cotta
+    // il forno va avanti da solo fino a quando chiede di girarla
+    let t = 0;
+    P.via(0);
+    while (l.avviso !== 'gira' && t < 60) { P.passi(6); t += 0.2; }
+    const primaDelGiro = l.lati.slice();
+    const avvisoGira = l.avviso;
+    // la pala vuota: dritta nella bocca, poi di sbieco sotto la pizza di destra
+    P.peggio.tappa = 'la pala vuota va sotto la pizza in forno';
+    P.pizzico(0, g.stanza.pala.userData.presa.toArray(), 0);
+    P.passi(4);
+    P.fermo(0, 1, 0.2);
+    P.vai(0, P.manoA(-0.5), 1, 0.6);
+    P.vai(0, P.manoA(-0.86), 1, 0.8);
+    P.vai(0, P.manoPer(p.postiForno[0], 0.1), 1, 0.6);
+    const primaDiEntrare = { y: l.pizza.gruppo.position.y - 1.2, stato: l.stato };
+    P.vai(0, P.manoPer(p.postiForno[0], 0.62), 1, 0.7);
+    const aMeta = { piega: Math.hypot(l.pizza.gruppo.rotation.x, l.pizza.gruppo.rotation.z), stato: l.stato };
+    P.memo = { l, primaDelGiro, avvisoGira, primaDiEntrare, aMeta };
   });
-  controlla('il lato verso il fuoco cuoce prima', sfornata.primaDelGiro[0] > sfornata.primaDelGiro[1] * 1.5, `${sfornata.primaDelGiro.map((v) => v.toFixed(1)).join(' e ')} s`);
-  controlla('ripresa e rimessa giù, la pizza si gira', sfornata.ripresaPerGirare === 'sforna' && sfornata.girata.fase === 'cuoci' && sfornata.girata.giri === 1 && Math.abs(sfornata.girata.giro - Math.PI) < 0.01, JSON.stringify(sfornata.girata));
-  controlla('girata, cuoce pari', Math.abs(sfornata.lati[0] - sfornata.lati[1]) < 2.5, `${sfornata.lati.map((v) => v.toFixed(1)).join(' e ')} s`);
-  controlla('la pala la riprende', sfornata.ripresa === 'sforna');
-  controlla('e torna sul banco con i voti', sfornata.fase === 'fine' && sfornata.voti && Math.abs(sfornata.pizza[2] - -0.42) < 0.02, JSON.stringify(sfornata.voti));
+  await foto(pagina, '5c-pala-sotto-in-forno', { da: [-0.1, 1.42, -0.72], a: [0.24, 1.21, -1.28], campo: 44 });
+  const sfornata = await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    const { l, primaDelGiro, avvisoGira, primaDiEntrare, aMeta } = P.memo;
+    let t = 0;
+    P.vai(0, P.manoPer(p.postiForno[0]), 1, 0.6);
+    P.fermo(0, 1, 0.4);
+    const ripresaPerGirare = l.stato;
+    const traccia = [{ ...p.pala.corsa, z: p.pala.avanti }];
+    // verso la bocca, di nuovo in fondo, e via la pala: resta giù girata
+    P.peggio.tappa = 'la pizza girata: avanti, indietro, e giù';
+    P.vai(0, P.manoPer(p.postiForno[0], 0.35), 1, 0.7);
+    traccia.push({ ...p.pala.corsa, z: p.pala.avanti });
+    P.vai(0, P.manoPer(p.postiForno[0]), 1, 0.7);
+    P.fermo(0, 1, 0.2);
+    traccia.push({ ...p.pala.corsa, z: p.pala.avanti });
+    P.vai(0, P.manoPer(p.postiForno[0], 0.55), 1, 0.6);
+    traccia.push({ ...p.pala.corsa, z: p.pala.avanti, nota: p.nota });
+    P.fermo(0, 1, 0.6);
+    const girata = { stato: l.stato, giri: l.giri, giro: l.giroY, posto: l.posto };
+    P.vai(0, P.manoA(-0.5), 1, 0.8);
+    P.fermo(0, 0, 1.0);
+    // l'altra metà recupera, e il forno dice «pronta»
+    t = 0;
+    P.via(0);
+    while (l.avviso !== 'pronta' && t < 90) { P.passi(6); t += 0.2; }
+    const lati = l.lati.slice();
+    const avvisoPronta = l.avviso;
+    // la pala la riprende e la tira fuori dalla bocca: va nel cartone
+    P.peggio.tappa = 'la pala riprende la pizza cotta';
+    P.pizzico(0, g.stanza.pala.userData.presa.toArray(), 0);
+    P.passi(4);
+    P.fermo(0, 1, 0.2);
+    P.vai(0, P.manoA(-0.5), 1, 0.6);
+    P.vai(0, P.manoA(-0.86), 1, 0.8);
+    P.vai(0, P.manoPer(p.postiForno[0]), 1, 1.2);
+    P.fermo(0, 1, 0.4);
+    const ripresa = l.stato;
+    P.peggio.tappa = 'fuori dalla bocca con la pizza cotta, e la seconda ancora dentro';
+    P.vai(0, P.manoPer(p.postiForno[0], 0.2), 1, 0.9);
+    P.vai(0, P.manoA(-0.7), 1, 0.5);
+    P.vai(0, P.manoA(-0.5), 1, 0.6);
+    const servita = l.stato;
+    g.testa.imbardata = -0.5; // si guarda il cartone, a destra
+    g.testa.beccheggio = -0.42;
+    P.fermo(0, 0, 1.2);
+    const nelCartone = l.pizza ? l.pizza.gruppo.position.toArray() : null;
+    const cartone = g.passe.dentro.toArray();
+    return {
+      traccia, primaDelGiro, avvisoGira, primaDiEntrare, aMeta, ripresaPerGirare, girata, lati, avvisoPronta, ripresa, servita, nelCartone, cartone,
+      voti: p.voti, altra: p.forno[1] && p.forno[1].ricetta.id, lavori: p.lavori.map((x) => `${x.ricetta.id}:${x.stato}`).join(' '), peggio: { ...P.peggio },
+    };
+  });
+  controlla('la metà verso il fuoco cuoce prima, e il forno chiede di girarla', sfornata.avvisoGira === 'gira' && sfornata.primaDelGiro[0] > sfornata.primaDelGiro[1] * 1.5, `${sfornata.primaDelGiro.map((v) => v.toFixed(1)).join(' e ')} s`);
+  controlla('finché il piatto non le arriva sotto, la pizza sta ferma sul cotto', sfornata.primaDiEntrare.stato === 'forno' && Math.abs(sfornata.primaDiEntrare.y - 0.002) < 0.001, JSON.stringify(sfornata.primaDiEntrare));
+  controlla('col piatto sotto a metà si solleva da una parte', sfornata.aMeta.piega > 0.01, `${(sfornata.aMeta.piega * 57.3).toFixed(1)}°, ${sfornata.aMeta.stato}`);
+  controlla('ripresa e rimessa giù, la pizza si gira', sfornata.ripresaPerGirare === 'pala' && sfornata.girata.stato === 'forno' && sfornata.girata.giri === 1 && sfornata.girata.posto === 0, JSON.stringify(sfornata.girata) + JSON.stringify(sfornata.traccia));
+  controlla('girata, cuoce pari e il forno dice «pronta»', sfornata.avvisoPronta === 'pronta' && Math.abs(sfornata.lati[0] - sfornata.lati[1]) < 12, `${sfornata.lati.map((v) => v.toFixed(1)).join(' e ')} s`);
+  controlla('la pala la riprende', sfornata.ripresa === 'pala');
+  controlla('fuori dalla bocca è servita: va nel cartone', sfornata.servita === 'servita' && sfornata.nelCartone && Math.hypot(sfornata.nelCartone[0] - sfornata.cartone[0], sfornata.nelCartone[2] - sfornata.cartone[2]) < 0.03, `${sfornata.servita}, pizza a ${sfornata.nelCartone && sfornata.nelCartone.map((n) => n.toFixed(2))}, cartone a ${sfornata.cartone.map((n) => n.toFixed(2))}`);
+  controlla('la seconda intanto è rimasta nel forno', sfornata.altra === 'prosciutto', sfornata.lavori);
   if (sfornata.voti) {
     controlla('cottura pari e giusta: almeno 90', sfornata.voti.cottura >= 90, `${sfornata.voti.cottura} (${sfornata.voti.cottura_stato})`);
     controlla('una pizza fatta bene prende almeno 80', sfornata.voti.totale >= 80, `totale ${sfornata.voti.totale}`);
-  }
-  await foto(pagina, '6-sfornata');
+  } else controlla('la pizza servita ha i voti', false);
+  await foto(pagina, '6-sfornata', { da: [0.36, 1.56, -0.2], a: [0.614, 1.27, -0.56], campo: 50 });
   const cartello = await pagina.evaluate(() => document.querySelector('[data-cartello-titolo]').textContent);
   controlla('il cartello sullo schermo dice il voto', /\d/.test(cartello), cartello);
 
-  // il campanello: un'altra
-  const altra = await pagina.evaluate(() => {
-    const P = window.__prova, { g } = P;
-    const c = g.stanza.campanello.position;
-    P.vai(0, [c.x, 1.08 + 0.07, c.z], 0, 0.6);
-    P.fermo(0, 1, 0.2);
-    P.passi(5);
-    return { fase: g.partita.fase, ricetta: g.partita.ricetta.id, ciotole: g.stanza.ciotole.filter((x) => x.visible).map((x) => x.userData.tipo).join(), meglio: localStorage.getItem('manipasta:meglio') };
+  // niente attraverso niente, in tutta la partita: sono le misure prese a ogni passo
+  const peggio = sfornata.peggio;
+  controlla('il piatto della pala non entra mai in una pizza', peggio.buca < 0.0015, `al massimo ${(peggio.buca * 1000).toFixed(1)} mm${peggio.dove ? `, ${peggio.dove}` : ''}`);
+  controlla('né nel banco o nella soglia del forno', peggio.affonda < 0.0005, `${(peggio.affonda * 1000).toFixed(1)} mm${peggio.affonda > 0 ? `, ${peggio.doveAffonda}` : ' (negativo = sta sopra)'}`);
+  controlla('né nei piedritti della bocca', peggio.piedritti < 0.002, `${(peggio.piedritti * 1000).toFixed(1)} mm${peggio.piedritti > 0 ? `, ${peggio.dovePiedritti}` : ''}`);
+
+  // il cartone pieno si chiude e parte, e ne arriva uno vuoto
+  const comande = await pagina.evaluate(() => {
+    const P = window.__prova, { g } = P, p = g.partita;
+    P.guarda = null;
+    const pieno = !g.passe.libero;
+    P.via(0);
+    let t = 0;
+    while (!g.passe.libero && t < 14) { P.passi(6); t += 0.2; }
+    g.testa.imbardata = 0;
+    g.testa.beccheggio = -0.3;
+    P.passi(2);
+    return {
+      pieno, liberoDopo: t, servizio: p.servizio, lavori: p.lavori.map((x) => `${x.ricetta.id}:${x.stato}`).join(' '),
+      meglio: localStorage.getItem('manipasta:meglio'),
+    };
   });
-  controlla('il campanello porta la comanda dopo', altra.fase === 'stendi' && altra.ricetta === 'prosciutto', `${altra.ricetta}, ciotole ${altra.ciotole}`);
-  controlla('il meglio resta in memoria', !!altra.meglio, altra.meglio || '');
+  controlla('il cartone pieno parte, e ne arriva uno vuoto', comande.pieno && comande.liberoDopo > 2 && comande.liberoDopo < 13, `pieno ${comande.pieno}, libero dopo ${comande.liberoDopo.toFixed(1)} s`);
+  controlla('il servizio conta le pizze uscite', comande.servizio.fatte === 1 && comande.servizio.somma > 0, `${JSON.stringify(comande.servizio)}; ${comande.lavori}`);
+  controlla('il meglio resta in memoria', !!comande.meglio, comande.meglio || '');
   controlla('nessun errore in pagina', errori.length === 0, errori.slice(0, 3).join(' | '));
   await pagina.close();
 
-  // ------------------------------------------------------------ le ciotole, e niente che tocchi niente
   console.log('Il banco: le ciotole delle ricette, e niente dentro niente');
   {
     const { pagina, errori } = await apri('?prova');
@@ -452,15 +711,16 @@ try {
       g.passo(1 / 30);
       const ciotole = g.stanza.ciotole.filter((c) => c.visible).map((c) => c.userData.tipo);
       // stesa fatta (le regole della stesa le ha già provate la Margherita): cosa viene dopo?
-      const imp = p.pizza.impasto;
+      const l = p.banco;
+      const imp = l.pizza.impasto;
       for (let i = 0; i < imp.raggi.length; i++) imp.raggi[i] = 0.165;
       g.mani.finta(0, { palmo: [0, 1.3, -0.3], chiusa: 0 });
       for (let i = 0; i < 4; i++) g.passo(1 / 30);
       const dopoStesa = p.fase;
       // i pezzi della ricetta sulla pizza, lasciati cadere; poi dal forno al voto
-      const c0 = p.pizza.gruppo.position;
+      const c0 = l.pizza.gruppo.position;
       let n = 0;
-      for (const c of p.ricetta.condimenti) {
+      for (const c of l.ricetta.condimenti) {
         for (const b of p.mondo.corpi.filter((k) => k.dati && k.dati.tipo === c.tipo).slice(0, c.pezzi)) {
           const a = n * 2.39996, rr = 0.025 + 0.1 * Math.sqrt(((n * 7) % 19) / 19);
           b.p[0] = c0.x + rr * Math.cos(a); b.p[2] = c0.z + rr * Math.sin(a); b.p[1] = 1.08 + 0.06 + 0.004 * n;
@@ -470,13 +730,15 @@ try {
       }
       g.mani.nascondi?.(0);
       for (let i = 0; i < 200 && p.fase === 'condisci'; i++) g.passo(1 / 60);
-      const dopoCondita = p.fase, conti = { ...p.conti };
-      p._raccogli();
-      p.infornata = p.infornata || { lati: [12, 12], giri: 1, tForno: 24 };
-      p.infornata.lati[0] = 12; p.infornata.lati[1] = 11.5; p.infornata.giri = 1;
-      p._servi();
+      const dopoCondita = p.fase, conti = { ...l.conti };
+      const sugo = l.pizza._terreno;
+      p._raccogli(l);
+      p.banco = null;
+      l.stato = 'pala';
+      l.lati[0] = 52; l.lati[1] = 50; l.giri = 1; l.tForno = 51;
+      p._servi(l);
       for (let i = 0; i < 90; i++) g.passo(1 / 30);
-      return { ciotole, dopoStesa, dopoCondita, conti, voti: p.voti, sugo: p.pizza._terreno, nota: g.partita.T.bianca };
+      return { ciotole, dopoStesa, dopoCondita, conti, voti: p.voti, sugo, nota: g.partita.T.bianca };
     });
     controlla('Paradiso: tre ciotole, come nel menù', bianca.ciotole.join() === 'mozzarella,mele,gorgonzola', bianca.ciotole.join());
     controlla('Paradiso: è bianca, dopo la stesa si condisce (niente pomodoro)', bianca.dopoStesa === 'condisci' && !bianca.sugo, `dopo la stesa: ${bianca.dopoStesa}`);
