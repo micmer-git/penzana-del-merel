@@ -111,7 +111,7 @@ export class Partita {
     this._fondoLavagna = null;
     this.caso = creaRumore(1961).caso;
     /** Il servizio: quante pizze sono uscite e con che voti. */
-    this.servizio = { fatte: 0, somma: 0 };
+    this.servizio = { fatte: 0, somma: 0, attesa: 0 };
     /** Le comande aperte, in ordine d'arrivo; quella sul banco; i due posti del forno. */
     this.lavori = [];
     this.banco = null;
@@ -262,7 +262,7 @@ export class Partita {
     this._coda = [prima, ...fattibili.slice(da + 1), ...fattibili.slice(0, da)].filter((id, i, tutti) => tutti.indexOf(id) === i);
     this._nComande = 0;
     this._ultimoId = this._ultimoId || 0; // non riparte da capo: un foglietto di prima, ancora appeso, non si confonde col nuovo
-    this.servizio = { fatte: 0, somma: 0 };
+    this.servizio = { fatte: 0, somma: 0, attesa: 0 };
     this.manoMestolo = -1;
     this.mestoloMl = 0;
     this.pala = this._palaFerma();
@@ -1305,6 +1305,7 @@ export class Partita {
     this._ultimo = l;
     this.servizio.fatte++;
     this.servizio.somma += l.voti.totale;
+    this.servizio.attesa += this.t - l.nata; // dalla comanda al cartone
     P.carico = null;
     P.corsa = null;
     // dalla pala al cartone, con un arco
@@ -1539,7 +1540,9 @@ export class Partita {
       if (c.servizio.fatte > 1) {
         ctx.textAlign = 'right';
         ctx.fillStyle = TENUE;
-        ctx.fillText(this.T.servizio.replace('{n}', c.servizio.fatte).replace('{m}', Math.round(c.servizio.somma / c.servizio.fatte)), 976, 420);
+        const attesa = Math.round(c.servizio.attesa / c.servizio.fatte);
+        ctx.fillText(this.T.servizio.replace('{n}', c.servizio.fatte).replace('{m}', Math.round(c.servizio.somma / c.servizio.fatte))
+          .replace('{a}', `${Math.floor(attesa / 60)}:${String(attesa % 60).padStart(2, '0')}`), 976, 420);
       }
     } else {
       ctx.fillStyle = GESSO;

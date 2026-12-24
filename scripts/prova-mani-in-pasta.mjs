@@ -768,7 +768,7 @@ try {
     };
   });
   controlla('il cartone pieno parte, e ne arriva uno vuoto', comande.pieno && comande.liberoDopo > 2 && comande.liberoDopo < 13, `pieno ${comande.pieno}, libero dopo ${comande.liberoDopo.toFixed(1)} s`);
-  controlla('il servizio conta le pizze uscite', comande.servizio.fatte === 1 && comande.servizio.somma > 0, `${JSON.stringify(comande.servizio)}; ${comande.lavori}`);
+  controlla('il servizio conta le pizze uscite e quanto hanno aspettato', comande.servizio.fatte === 1 && comande.servizio.somma > 0 && comande.servizio.attesa > 60, `${JSON.stringify(comande.servizio)}; ${comande.lavori}`);
   controlla('il meglio resta in memoria', !!comande.meglio, comande.meglio || '');
   controlla('nessun errore in pagina', errori.length === 0, errori.slice(0, 3).join(' | '));
   await pagina.close();
