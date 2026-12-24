@@ -1,0 +1,57 @@
+{
+  "fonte": "ambientCG Pizza002 (CC0)",
+  "url": "https://ambientcg.com/a/Pizza002",
+  "lato": 1024,
+  "raggio": 0.47,
+  "cornicione": 0.8,
+  "rilievoMm": 20.0,
+  "rilievoMmScansione": 5.4,
+  "mozzarelle": {
+    "colonne": 4,
+    "righe": 2,
+    "cella": 256,
+    "cellaDiametro": 0.1379,
+    "pezzi": [
+      {
+        "i": 0,
+        "diametro": 0.1241,
+        "riempimento": 0.9
+      },
+      {
+        "i": 1,
+        "diametro": 0.1086,
+        "riempimento": 0.787
+      },
+      {
+        "i": 2,
+        "diametro": 0.1174,
+        "riempimento": 0.851
+      },
+      {
+        "i": 3,
+        "diametro": 0.106,
+        "riempimento": 0.7682
+      },
+      {
+        "i": 4,
+        "diametro": 0.108,
+        "riempimento": 0.7833
+      },
+      {
+        "i": 5,
+        "diametro": 0.0982,
+        "riempimento": 0.7117
+      },
+      {
+        "i": 6,
+        "diametro": 0.106,
+        "riempimento": 0.7682
+      },
+      {
+        "i": 7,
+        "diametro": 0.0867,
+        "riempimento": 0.6289
+      }
+    ]
+  }
+}

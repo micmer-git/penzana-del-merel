@@ -1,0 +1,320 @@
+---
+// Mani in pasta — il gioco della pizza, col telefono nel visore di cartone o sullo schermo.
+// Soggetto: fare una pizza con le proprie mani davanti al forno. Gerarchia: i due
+// tasti d'ingresso, poi la scelta della pizza, poi i cinque passi e cosa serve.
+// Il gesto che resta: spingere la pala nel fuoco.
+import { TESTI } from '../gioco/testi.js';
+import { RICETTE } from '../gioco/logica.js';
+import { ALL_ITEMS } from '../data/menu.js';
+
+interface Props {
+  lang: 'it' | 'en';
+}
+const { lang } = Astro.props;
+const it = lang === 'it';
+
+// le pizze del gioco, con nome e ingredienti presi dal menù vero
+const pizze = Object.keys(RICETTE).map((id) => {
+  const voce = ALL_ITEMS.find((v) => v.id === id);
+  return {
+    id,
+    nome: it ? voce.nameIT : voce.nameEN.replace(/\s*\(.*\)$/, ''),
+    ingredienti: it ? voce.descIT : voce.descEN,
+    diCasa: !!voce.special,
+  };
+});
+
+const P = it
+  ? {
+      occhiello: 'Gioco',
+      titolo: 'Mani in pasta',
+      sotto: 'Una pizza fatta con le tue mani, davanti al forno della Penzana.',
+      scegli: 'La prima comanda',
+      diCasa: 'la pizza di casa',
+      visore: 'Entra col visore',
+      schermo: 'Gioca sullo schermo',
+      meglio: 'Il tuo meglio',
+      passiTitolo: 'I cinque passi',
+      passi: [
+        ['Stendi', 'Premi la pallina dal centro in fuori, girandole intorno, fino a 33 cm. L’orlo non si schiaccia: lì resta l’aria del cornicione.'],
+        ['Pomodoro', 'Pizzica il mestolo, abbassalo al centro per versare e allarga a spirale col dorso. Un mestolo basta per una pizza; se manca, si ripesca in pentola.'],
+        ['Condisci', 'Pizzica un pezzo dalla ciotola e lascialo sopra la pizza. Cade dove lo lasci: fuori dall’impasto non conta.'],
+        ['Inforna', 'Pizzica la pala: il piatto scivola sotto la pizza. Nel forno ci sono due posti, a destra e a sinistra: la mano da una parte manda la pala dall’altra. Spingi in fondo e tira indietro: la pizza resta giù.'],
+        ['Gira e sforna', 'Il fuoco sta in fondo e cuoce prima la metà che lo guarda: a metà cottura riprendila e rimettila giù, si gira. Tirata fuori dalla bocca va nel cartone. Intanto arrivano le altre comande, appese a sinistra della lavagna: col campanello la prossima arriva subito.'],
+      ],
+      serveTitolo: 'Cosa serve',
+      serve: [
+        'Un visore di cartone che lasci scoperta la fotocamera del telefono: è lei che vede le mani.',
+        'Il telefono chiede due permessi: la fotocamera e il movimento.',
+        'Le immagini della fotocamera restano sul telefono: il riconoscimento delle mani gira lì.',
+        'Senza visore si gioca col dito o col mouse, sullo schermo.',
+      ],
+      regolaTitolo: 'Regola il visore',
+      lenti: 'Correggi la deformazione delle lenti',
+      regola: 'Distanza fra le due immagini',
+      regolaNota: 'Se vedi doppio, sposta questo.',
+      esci: 'Esci',
+      gira: 'Gira il telefono in orizzontale e mettilo nel visore',
+    }
+  : {
+      occhiello: 'Game',
+      titolo: 'Hands in the dough',
+      sotto: 'A pizza made with your own hands, in front of the Penzana oven.',
+      scegli: 'The first order',
+      diCasa: 'the house pizza',
+      visore: 'Enter with a headset',
+      schermo: 'Play on screen',
+      meglio: 'Your best',
+      passiTitolo: 'The five steps',
+      passi: [
+        ['Stretch', 'Press the dough ball from the centre outwards, working all around, up to 33 cm. Leave the rim alone: that is where the air for the crust stays.'],
+        ['Tomato', 'Pinch the ladle, lower it over the centre to pour, then spread in a spiral with its back. One ladle does one pizza; if you run short, dip it in the pot again.'],
+        ['Top it', 'Pinch a piece from the bowl and let go above the pizza. It falls where you drop it: off the dough it does not count.'],
+        ['Into the oven', 'Pinch the peel: its blade slides under the pizza. The oven has two places, right and left: your hand goes one way, the peel the other. Push it deep and pull back: the pizza stays down.'],
+        ['Turn and take out', 'The fire is at the back and cooks the half facing it first: halfway through, pick it up and set it down again to turn it. Pulled out of the mouth, it goes into the box. Meanwhile more orders come in, hung left of the blackboard: ring the bell to get the next one now.'],
+      ],
+      serveTitolo: 'What you need',
+      serve: [
+        'A cardboard headset that leaves the phone camera uncovered: the camera is what sees your hands.',
+        'The phone asks for two permissions: camera and motion.',
+        'Camera images stay on the phone: hand recognition runs there.',
+        'Without a headset you play with a finger or the mouse, on screen.',
+      ],
+      regolaTitolo: 'Adjust the headset',
+      lenti: 'Correct the lens distortion',
+      regola: 'Distance between the two images',
+      regolaNota: 'If you see double, move this.',
+      esci: 'Exit',
+      gira: 'Turn the phone sideways and put it in the headset',
+    };
+
+// quello che serve a pagina.js per parlare la lingua giusta
+const G = TESTI[lang];
+const testi = {
+  accendo: it ? 'Accendo il forno…' : 'Lighting the oven…',
+  caricoMani: it ? 'Carico il riconoscimento delle mani…' : 'Loading hand recognition…',
+  senzaFotocamera: it ? 'Fotocamera non disponibile: si gioca col dito.' : 'No camera: play with a finger.',
+  rotto: it ? 'Il gioco non parte su questo telefono.' : 'The game cannot start on this phone.',
+  fasce: G.fasce,
+  voti: G.voti,
+  ancora: G.ancora,
+  ricette: Object.fromEntries(pizze.map((p) => [p.id, p.nome])),
+};
+---
+
+<div class="mip" data-mani-in-pasta data-lingua={lang} data-testi={JSON.stringify(testi)}>
+  <section class="mip-testa">
+    <div class="container">
+      <span class="hero-eyebrow">{P.occhiello}</span>
+      <h1>{P.titolo}</h1>
+      <p class="mip-sotto">{P.sotto}</p>
+
+      <fieldset class="mip-pizze">
+        <legend>{P.scegli}</legend>
+        <div class="mip-pizze-riga">
+          {pizze.map((p, i) => (
+            <label class="mip-pizza">
+              <input type="radio" name="mip-ricetta" value={p.id} checked={i === 0} />
+              <span class="mip-pizza-nome">{p.nome}{p.diCasa && <em> · {P.diCasa}</em>}</span>
+              <span class="mip-pizza-cosa">{p.ingredienti}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <div class="mip-tasti">
+        <button type="button" class="btn btn-primary" data-entra="visore">{P.visore}</button>
+        <button type="button" class="btn btn-outline" data-entra="schermo">{P.schermo}</button>
+      </div>
+
+      <p class="mip-meglio" data-meglio hidden>
+        {P.meglio} <strong data-meglio-voto></strong> <span data-meglio-ricetta></span>
+      </p>
+    </div>
+  </section>
+
+  <section class="section-sm mip-sotto-il-forno">
+    <div class="container mip-colonne">
+      <div>
+        <h2 class="mip-servizio">{P.passiTitolo}</h2>
+        <ol class="mip-passi">
+          {P.passi.map(([nome, come]) => (
+            <li><strong>{nome}</strong><span>{come}</span></li>
+          ))}
+        </ol>
+      </div>
+      <div>
+        <h2 class="mip-servizio">{P.serveTitolo}</h2>
+        <ul class="mip-serve">
+          {P.serve.map((riga) => <li>{riga}</li>)}
+        </ul>
+        <details class="mip-regola">
+          <summary>{P.regolaTitolo}</summary>
+          <label class="mip-riga"><input type="checkbox" data-lenti checked /> {P.lenti}</label>
+          <label class="mip-riga mip-riga-largo">
+            <span>{P.regola} <output data-regola-valore>0 mm</output></span>
+            <input type="range" min="-10" max="10" step="1" value="0" data-regola />
+            <small>{P.regolaNota}</small>
+          </label>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <div class="mip-palco" data-palco hidden>
+    <canvas data-tela></canvas>
+    <div class="mip-cartello" data-cartello hidden>
+      <strong data-cartello-titolo></strong>
+      <span data-cartello-riga></span>
+      <i class="mip-barra" data-cartello-barra hidden><b></b></i>
+      <small data-cartello-coda></small>
+    </div>
+    <p class="mip-stato" data-stato role="status" hidden></p>
+    <p class="mip-gira">{P.gira}</p>
+    <button type="button" class="mip-esci" data-esci aria-label={P.esci}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+</div>
+
+<script>
+  import { preparaPagina } from '../gioco/pagina.js';
+  document.querySelectorAll('[data-mani-in-pasta]').forEach((radice) => preparaPagina(radice));
+</script>
+
+<style>
+  .mip-testa {
+    position: relative;
+    background: #17100b;
+    color: #fff3df;
+    padding-block: clamp(3.5rem, 9vw, 6rem);
+    overflow: hidden;
+  }
+  /* il forno vero del gioco, fotografato dal gioco stesso */
+  .mip-testa::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: url('/mani-in-pasta/forno.jpg') center 38% / cover no-repeat;
+    opacity: 0.62;
+  }
+  .mip-testa::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, rgba(23, 16, 11, 0.94) 0%, rgba(23, 16, 11, 0.72) 46%, rgba(23, 16, 11, 0.15) 100%);
+  }
+  .mip-testa .container { position: relative; z-index: 1; }
+  .mip-testa h1 { color: #fff; margin-bottom: 0.75rem; text-wrap: balance; }
+  .mip-sotto { font-size: 1.1rem; max-width: 34rem; color: rgba(255, 243, 223, 0.86); margin-bottom: 2rem; text-wrap: pretty; }
+
+  .mip-pizze { border: 0; min-width: 0; margin-bottom: 1.75rem; }
+  /* dieci pizze: una riga sola che si scorre, non un muro di schede */
+  .mip-pizze-riga {
+    display: flex; gap: 0.75rem; overflow-x: auto; scroll-snap-type: x proximity;
+    padding: 3px 3px 0.75rem; margin-inline: -3px; scrollbar-width: thin; scrollbar-color: rgba(255, 243, 223, 0.4) transparent;
+  }
+  .mip-pizze legend {
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+    color: rgba(255, 243, 223, 0.6); margin-bottom: 0.6rem; padding: 0;
+  }
+  .mip-pizza {
+    position: relative; display: grid; gap: 0.15rem; cursor: pointer;
+    padding: 0.7rem 1rem 0.75rem 2.6rem; flex: 0 0 15.5rem; min-height: 48px; align-content: start; scroll-snap-align: start;
+    border: 2px solid rgba(255, 243, 223, 0.28); background: rgba(23, 16, 11, 0.5);
+  }
+  .mip-pizza input { position: absolute; left: 0.9rem; top: 0.95rem; width: 1.05rem; height: 1.05rem; accent-color: var(--accent-gold); }
+  .mip-pizza:has(input:checked) { border-color: var(--accent-gold); background: rgba(247, 184, 205, 0.12); }
+  .mip-pizza:has(input:focus-visible) { outline: 3px solid var(--accent-gold); outline-offset: 2px; }
+  .mip-pizza-nome { font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; letter-spacing: 0.01em; }
+  .mip-pizza-nome em { font-family: var(--font-body); font-style: normal; font-size: 0.78rem; font-weight: 500; color: var(--accent-gold); }
+  .mip-pizza-cosa { font-size: 0.85rem; color: rgba(255, 243, 223, 0.7); }
+
+  .mip-tasti { display: flex; flex-wrap: wrap; gap: 1rem; }
+  .mip-tasti .btn-outline { color: #fff3df; border-color: #fff3df; }
+  .mip-tasti .btn:active { transform: translate(4px, 4px); }
+  .mip-meglio { margin-top: 1.5rem; font-size: 0.9rem; color: rgba(255, 243, 223, 0.75); }
+  .mip-meglio strong { font-family: var(--font-display); font-size: 1.5rem; color: var(--accent-gold); font-variant-numeric: tabular-nums; margin-inline: 0.35rem; }
+
+  .mip-colonne { display: grid; gap: 2.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+  .mip-servizio {
+    font-family: var(--font-subline); font-size: 0.74rem; font-weight: 700; letter-spacing: 0.18em;
+    text-transform: uppercase; color: var(--blue-deep); margin-bottom: 1rem;
+  }
+  .mip-passi { list-style: none; counter-reset: passo; display: grid; }
+  .mip-passi li {
+    counter-increment: passo; display: grid; grid-template-columns: 2rem 7.5rem 1fr; gap: 0.5rem;
+    padding: 0.7rem 0.6rem; align-items: baseline;
+  }
+  .mip-passi li:nth-child(odd) { background: rgba(143, 15, 47, 0.05); }
+  .mip-passi li::before { content: counter(passo); font-family: var(--font-display); font-weight: 600; color: var(--blue-mid); font-variant-numeric: tabular-nums; }
+  .mip-passi span { color: var(--text-muted); font-size: 0.95rem; text-wrap: pretty; }
+  .mip-serve { list-style: none; display: grid; }
+  .mip-serve li { padding: 0.7rem 0.6rem; color: var(--text-muted); font-size: 0.95rem; text-wrap: pretty; }
+  .mip-serve li:nth-child(odd) { background: rgba(143, 15, 47, 0.05); }
+  .mip-regola { margin-top: 1.25rem; }
+  .mip-regola summary { cursor: pointer; font-weight: 600; color: var(--blue-deep); padding: 0.6rem; min-height: 44px; }
+  .mip-riga { display: flex; gap: 0.6rem; align-items: center; padding: 0.6rem; font-size: 0.95rem; min-height: 44px; }
+  .mip-riga-largo { display: grid; gap: 0.4rem; }
+  .mip-riga-largo input { width: 100%; accent-color: var(--blue-mid); }
+  .mip-riga-largo output { font-variant-numeric: tabular-nums; font-weight: 600; margin-left: 0.4rem; }
+  .mip-riga-largo small { color: var(--text-muted); }
+  @media (max-width: 30rem) {
+    .mip-passi li { grid-template-columns: 1.6rem 1fr; }
+    .mip-passi span { grid-column: 2; }
+  }
+
+  /* ------------------------------------------------ il palco: il gioco a tutto schermo */
+  .mip-palco {
+    position: fixed; inset: 0; z-index: 10001; background: #120c08;
+    width: 100vw; height: 100vh; height: 100dvh;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .mip-palco[hidden] { display: none; }
+  .mip-palco canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  :global(html.mip-in-gioco) { overflow: hidden; }
+
+  .mip-cartello {
+    /* in alto a sinistra: al centro c'è la bocca del forno */
+    position: absolute; left: max(0.75rem, env(safe-area-inset-left)); top: max(0.75rem, env(safe-area-inset-top));
+    width: min(calc(100vw - 5.5rem), 22rem); padding: 0.6rem 0.9rem 0.7rem; display: grid; gap: 0.2rem;
+    background: rgba(30, 34, 37, 0.86); color: #f2eee3; pointer-events: none; border-left: 4px solid #f1c15d;
+  }
+  .mip-cartello[hidden] { display: none; }
+  .mip-cartello strong { font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; }
+  .mip-cartello span { font-size: 0.9rem; color: rgba(242, 238, 227, 0.82); }
+  .mip-cartello small { font-size: 0.85rem; color: #f1c15d; font-variant-numeric: tabular-nums; min-height: 1.1em; }
+  .mip-barra { display: block; height: 6px; background: rgba(242, 238, 227, 0.18); margin-top: 0.3rem; }
+  .mip-barra[hidden] { display: none; }
+  .mip-barra b { display: block; height: 100%; background: #f2eee3; transform-origin: left; transform: scaleX(0); transition: transform 0.15s linear; }
+
+  .mip-stato {
+    position: absolute; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    padding: 0.5rem 0.9rem; background: rgba(18, 12, 8, 0.8); color: #fff3df; font-size: 0.9rem; pointer-events: none;
+    max-width: 90vw; text-align: center;
+  }
+  .mip-stato[hidden] { display: none; }
+
+  .mip-esci {
+    position: absolute; right: max(0.75rem, env(safe-area-inset-right)); top: max(0.75rem, env(safe-area-inset-top));
+    width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer;
+    background: rgba(18, 12, 8, 0.7); color: #fff3df; border: 1px solid rgba(255, 243, 223, 0.35); border-radius: 50%;
+  }
+  .mip-esci:active { transform: scale(0.94); }
+  .mip-esci:focus-visible { outline: 3px solid #f1c15d; outline-offset: 2px; }
+  /* nel visore il tasto sta in mezzo ai due occhi, in basso: lì le lenti non guardano */
+  [data-modo='visore'] .mip-esci { right: auto; left: 50%; top: auto; bottom: 0.35rem; transform: translateX(-50%); width: 36px; height: 36px; opacity: 0.7; }
+  [data-modo='visore'] .mip-esci:active { transform: translateX(-50%) scale(0.94); }
+  [data-modo='visore'] .mip-stato { bottom: 3rem; }
+
+  .mip-gira { display: none; }
+  @media (orientation: portrait) {
+    [data-modo='visore'] .mip-gira {
+      display: grid; place-items: center; position: absolute; inset: 0; padding: 2rem; text-align: center;
+      background: #120c08; color: #fff3df; font-family: var(--font-display); font-size: 1.5rem; text-wrap: balance;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mip-barra b { transition: none; }
+  }
+</style>

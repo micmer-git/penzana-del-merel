@@ -158,4 +158,22 @@
     <xhtml:link rel="alternate" hreflang="it" href="https://la-penzana-del-merel.pages.dev/classifica/"/>
   </url>
 
+  <!-- MANI IN PASTA — il gioco -->
+  <url>
+    <loc>https://la-penzana-del-merel.pages.dev/mani-in-pasta/</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+    <xhtml:link rel="alternate" hreflang="it" href="https://la-penzana-del-merel.pages.dev/mani-in-pasta/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://la-penzana-del-merel.pages.dev/en/mani-in-pasta/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://la-penzana-del-merel.pages.dev/mani-in-pasta/"/>
+  </url>
+  <url>
+    <loc>https://la-penzana-del-merel.pages.dev/en/mani-in-pasta/</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+    <xhtml:link rel="alternate" hreflang="it" href="https://la-penzana-del-merel.pages.dev/mani-in-pasta/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://la-penzana-del-merel.pages.dev/en/mani-in-pasta/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://la-penzana-del-merel.pages.dev/mani-in-pasta/"/>
+  </url>
+
 </urlset>

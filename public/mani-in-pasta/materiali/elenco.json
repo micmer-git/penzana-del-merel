@@ -1,0 +1,424 @@
+{
+ "superfici": {
+  "mattoni": {
+   "metri": 3,
+   "fonte": "Poly Haven · brick_wall_001 · CC0 · https://polyhaven.com/a/brick_wall_001",
+   "piccole": {
+    "colore": true,
+    "normale": true,
+    "arm": true
+   },
+   "interi": [
+    [
+     0.0938,
+     0.0293,
+     0.2617,
+     0.0723
+    ],
+    [
+     0.293,
+     0.0293,
+     0.459,
+     0.0723
+    ],
+    [
+     0.4902,
+     0.0293,
+     0.668,
+     0.0723
+    ],
+    [
+     0.6992,
+     0.0293,
+     0.8652,
+     0.0723
+    ],
+    [
+     0.4004,
+     0.0996,
+     0.5645,
+     0.1426
+    ],
+    [
+     0.5957,
+     0.0996,
+     0.7734,
+     0.1426
+    ],
+    [
+     0.8047,
+     0.0996,
+     0.9805,
+     0.1426
+    ],
+    [
+     0.1074,
+     0.1699,
+     0.2715,
+     0.2148
+    ],
+    [
+     0.3027,
+     0.1699,
+     0.4707,
+     0.2148
+    ],
+    [
+     0.502,
+     0.1699,
+     0.6855,
+     0.2148
+    ],
+    [
+     0.2012,
+     0.2422,
+     0.3262,
+     0.2773
+    ],
+    [
+     0.6719,
+     0.2422,
+     0.7832,
+     0.2773
+    ],
+    [
+     0.8145,
+     0.2422,
+     0.9766,
+     0.2773
+    ],
+    [
+     0.1113,
+     0.3047,
+     0.2461,
+     0.3535
+    ],
+    [
+     0.2773,
+     0.3047,
+     0.4512,
+     0.3535
+    ],
+    [
+     0.4824,
+     0.3047,
+     0.6523,
+     0.3535
+    ],
+    [
+     0.6836,
+     0.3047,
+     0.8477,
+     0.3535
+    ],
+    [
+     0.1953,
+     0.3809,
+     0.3711,
+     0.4277
+    ],
+    [
+     0.4023,
+     0.3809,
+     0.5664,
+     0.4277
+    ],
+    [
+     0.5977,
+     0.3809,
+     0.7031,
+     0.4277
+    ],
+    [
+     0.7969,
+     0.3809,
+     0.9121,
+     0.4277
+    ],
+    [
+     0.0938,
+     0.4551,
+     0.1855,
+     0.502
+    ],
+    [
+     0.4941,
+     0.4551,
+     0.668,
+     0.502
+    ],
+    [
+     0.6992,
+     0.4551,
+     0.8672,
+     0.502
+    ],
+    [
+     0.166,
+     0.5293,
+     0.3301,
+     0.5703
+    ],
+    [
+     0.5703,
+     0.5293,
+     0.7324,
+     0.5703
+    ],
+    [
+     0.8242,
+     0.5293,
+     0.9375,
+     0.5703
+    ],
+    [
+     0.0762,
+     0.5977,
+     0.2324,
+     0.6426
+    ],
+    [
+     0.4844,
+     0.5977,
+     0.6543,
+     0.6426
+    ],
+    [
+     0.6855,
+     0.5977,
+     0.8418,
+     0.6426
+    ],
+    [
+     0.1719,
+     0.6699,
+     0.3438,
+     0.7129
+    ],
+    [
+     0.375,
+     0.6699,
+     0.5391,
+     0.7129
+    ],
+    [
+     0.5703,
+     0.6699,
+     0.7441,
+     0.7129
+    ],
+    [
+     0.7754,
+     0.6699,
+     0.9453,
+     0.7129
+    ],
+    [
+     0.0781,
+     0.7402,
+     0.252,
+     0.7871
+    ],
+    [
+     0.2832,
+     0.7402,
+     0.4473,
+     0.7871
+    ],
+    [
+     0.4785,
+     0.7402,
+     0.6445,
+     0.7871
+    ],
+    [
+     0.6758,
+     0.7402,
+     0.8457,
+     0.7871
+    ],
+    [
+     0.1934,
+     0.8145,
+     0.375,
+     0.8555
+    ],
+    [
+     0.4063,
+     0.8145,
+     0.5586,
+     0.8555
+    ],
+    [
+     0.5898,
+     0.8145,
+     0.6699,
+     0.8555
+    ],
+    [
+     0.0859,
+     0.8828,
+     0.2441,
+     0.9277
+    ],
+    [
+     0.2754,
+     0.8828,
+     0.4473,
+     0.9277
+    ],
+    [
+     0.4785,
+     0.8828,
+     0.6621,
+     0.9277
+    ],
+    [
+     0.6934,
+     0.8828,
+     0.8613,
+     0.9277
+    ]
+   ]
+  },
+  "intonaco": {
+   "metri": 2,
+   "fonte": "Poly Haven · painted_plaster_wall · CC0 · https://polyhaven.com/a/painted_plaster_wall",
+   "piccole": {
+    "colore": true,
+    "normale": true,
+    "arm": true
+   }
+  },
+  "cotto": {
+   "metri": 2.15,
+   "fonte": "Poly Haven · patio_tiles · CC0 · https://polyhaven.com/a/patio_tiles",
+   "piccole": {
+    "colore": false,
+    "normale": true,
+    "arm": false
+   }
+  },
+  "volta": {
+   "metri": 2.5,
+   "fonte": "Poly Haven · red_bricks_04 · CC0 · https://polyhaven.com/a/red_bricks_04",
+   "piccole": {
+    "colore": true,
+    "normale": true,
+    "arm": true
+   }
+  },
+  "pavimento": {
+   "metri": 1.7,
+   "fonte": "Poly Haven · brown_floor_tiles · CC0 · https://polyhaven.com/a/brown_floor_tiles",
+   "piccole": {
+    "colore": true,
+    "normale": false,
+    "arm": true
+   }
+  },
+  "legno": {
+   "metri": 1.83,
+   "fonte": "Poly Haven · oak_veneer_01 · CC0 · https://polyhaven.com/a/oak_veneer_01",
+   "piccole": {
+    "colore": true,
+    "normale": false,
+    "arm": true
+   }
+  },
+  "legnoScuro": {
+   "metri": 0.55,
+   "fonte": "Poly Haven · wood_table_worn · CC0 · https://polyhaven.com/a/wood_table_worn",
+   "piccole": {
+    "colore": true,
+    "normale": true,
+    "arm": true
+   }
+  },
+  "corteccia": {
+   "metri": 1,
+   "fonte": "Poly Haven · bark_brown_02 · CC0 · https://polyhaven.com/a/bark_brown_02",
+   "piccole": {
+    "colore": false,
+    "normale": false,
+    "arm": false
+   }
+  },
+  "brace": {
+   "metri": 1,
+   "fonte": "Poly Haven · burned_ground_01 · CC0 · https://polyhaven.com/a/burned_ground_01",
+   "piccole": {
+    "colore": false,
+    "normale": false,
+    "arm": false
+   }
+  },
+  "tovaglia": {
+   "metri": 0.4,
+   "fonte": "Poly Haven · fabric_pattern_07 · CC0 · https://polyhaven.com/a/fabric_pattern_07",
+   "piccole": {
+    "colore": false,
+    "normale": false,
+    "arm": false
+   }
+  },
+  "banco": {
+   "metri": 1.4,
+   "fonte": "ambientCG · Marble016 · CC0 · https://ambientcg.com/a/Marble016",
+   "piccole": {
+    "colore": true,
+    "normale": true,
+    "arm": true
+   }
+  },
+  "cartone": {
+   "metri": 0.6,
+   "fonte": "ambientCG · Cardboard004 · CC0 · https://ambientcg.com/a/Cardboard004",
+   "piccole": {
+    "colore": false,
+    "normale": true,
+    "arm": false
+   }
+  }
+ },
+ "oggetti": {
+  "pentola": {
+   "fonte": "Poly Haven · brass_pot_02 · CC0 · https://polyhaven.com/a/brass_pot_02",
+   "triangoli": 3344
+  },
+  "ciotola": {
+   "fonte": "Poly Haven · wooden_bowl_02 · CC0 · https://polyhaven.com/a/wooden_bowl_02",
+   "triangoli": 4666
+  },
+  "cucchiaio": {
+   "fonte": "Poly Haven · wooden_spoon · CC0 · https://polyhaven.com/a/wooden_spoon",
+   "triangoli": 6576
+  },
+  "tagliere": {
+   "fonte": "Poly Haven · wooden_cutting_board · CC0 · https://polyhaven.com/a/wooden_cutting_board",
+   "triangoli": 3520
+  },
+  "lampada": {
+   "fonte": "Poly Haven · hanging_industrial_lamp · CC0 · https://polyhaven.com/a/hanging_industrial_lamp",
+   "triangoli": 9530
+  },
+  "lume": {
+   "fonte": "Poly Haven · vintage_oil_lamp · CC0 · https://polyhaven.com/a/vintage_oil_lamp",
+   "triangoli": 7208
+  },
+  "brocca": {
+   "fonte": "Poly Haven · metal_jug · CC0 · https://polyhaven.com/a/metal_jug",
+   "triangoli": 6040
+  },
+  "bottiglie": {
+   "fonte": "Poly Haven · wine_bottles_01 · CC0 · https://polyhaven.com/a/wine_bottles_01",
+   "triangoli": 28848
+  }
+ },
+ "ambiente": {
+  "fonte": "Poly Haven · fireplace · CC0 · https://polyhaven.com/a/fireplace"
+ },
+ "mani": {
+  "fonte": "WebXR Input Profiles · generic-hand · MIT · https://github.com/immersive-web/webxr-input-profiles"
+ }
+}
