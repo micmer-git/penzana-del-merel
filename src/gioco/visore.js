@@ -136,8 +136,10 @@ const USCITA = /* glsl */ `
   }`;
 
 export class Visore {
-  constructor(renderer, testa) {
+  constructor(renderer, testa, { tetto = 1408 } = {}) {
     this.renderer = renderer;
+    /** Il lato più grande che può avere la tela di un occhio: sul telefono meno, che la memoria è poca. */
+    this.tetto = tetto;
     this.testa = testa; // il gruppo che porta le telecamere
     this.modo = 'schermo';
     this.lenti = true;
@@ -263,7 +265,7 @@ export class Visore {
     // deve essere larga mezzo schermo diviso quella frazione. Ai bordi la lente stringe,
     // e lì la tela è più fitta del necessario: per questo si parte un filo sotto.
     const giusto = (W / 2) * (2 * TAN_CAMPO) / this._metri[0] * 0.94;
-    const lato = Math.round(Math.min(max / 2, 1408, Math.max(560, giusto * this.qualita)) / 2) * 2;
+    const lato = Math.round(Math.min(max / 2, this.tetto, Math.max(560, giusto * this.qualita)) / 2) * 2;
     return [lato * 2, lato, lato];
   }
 
@@ -274,6 +276,9 @@ export class Visore {
     this._buttaTele();
     const tipo = this._mezziToni ? THREE.HalfFloatType : THREE.UnsignedByteType;
     this._tela = new THREE.WebGLRenderTarget(larga, alta, { type: tipo, samples: this.campioni, depthBuffer: true });
+    // senza mezzi toni (telefoni vecchi) la tela ha 256 livelli: tenuti in sRGB, che nel
+    // buio della cucina ne spende di più, non si vedono le fasce
+    if (!this._mezziToni) this._tela.texture.colorSpace = THREE.SRGBColorSpace;
     this._tela.texture.minFilter = this._tela.texture.magFilter = THREE.LinearFilter;
     let w = larga, h = alta;
     for (let i = 0; i < GRADINI; i++) {
@@ -284,6 +289,16 @@ export class Visore {
       this._gradini.push(g);
     }
     return lato;
+  }
+
+  /**
+   * Il telefono si è ripreso la scheda grafica e l'ha ridata (poca memoria, o la scheda
+   * del browser in secondo piano): le tele sono da rifare, e si riparte più leggeri,
+   * che se è stata la memoria non deve succedere di nuovo.
+   */
+  ripresa() {
+    this._buttaTele();
+    if (this.gradino < 3) this.cala(3 - this.gradino);
   }
 
   _buttaTele() {

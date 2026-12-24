@@ -42,7 +42,7 @@ export async function avvia({
   gruppoTesta.position.set(TESTA.x, TESTA.y, TESTA.z);
   stanza.scena.add(gruppoTesta);
   const testa = new Testa(gruppoTesta);
-  const visore = new Visore(renderer, gruppoTesta);
+  const visore = new Visore(renderer, gruppoTesta, { tetto: piccola ? 1216 : 1408 });
   visore.imposta({ modo, lenti, regolazione });
   visore.alCalo = (gradino) => stanza.alleggerisci(gradino);
   const mani = new Mani(stanza.scena, testa, stanza.ombra, magazzino);
@@ -113,6 +113,15 @@ export async function avvia({
   if (!prova) visore.tara(stanza.scena); // quanto regge questo telefono: lo si scopre adesso, non giocando
 
 
+  // three rimette da solo fotografie, forme e programmi; le tele e la luce d'ambiente no
+  let persa = false;
+  ascolta(tela, 'webglcontextlost', (e) => { e.preventDefault(); persa = true; });
+  ascolta(tela, 'webglcontextrestored', () => {
+    visore.ripresa();
+    stanza.riaccendi();
+    persa = false;
+  });
+
   let t = 0;
   let vivo = true;
   let ultimo = 0;
@@ -125,7 +134,7 @@ export async function avvia({
     partita.aggiorna(t, dt);
     stanza.aggiorna(t);
     suoni.aggiorna();
-    if (api.disegna) visore.render(stanza.scena, dt);
+    if (api.disegna && !persa) visore.render(stanza.scena, dt);
   }
   function giro(adesso) {
     if (!vivo) return;

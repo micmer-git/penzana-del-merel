@@ -4,7 +4,7 @@
    "metri": 3,
    "fonte": "Poly Haven · brick_wall_001 · CC0 · https://polyhaven.com/a/brick_wall_001",
    "piccole": {
-    "colore": false,
+    "colore": true,
     "normale": true,
     "arm": true
    },

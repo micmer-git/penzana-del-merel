@@ -37,7 +37,7 @@ const AGENTE = 'asset-fetch/1.0';
 const M = (colore, normale, arm) => ({ colore, normale, arm });
 const MATERIALI = {
   // nome        fonte                           lato vero in metri        misure
-  mattoni:    { ph: 'brick_wall_001',       metri: 3.0,  interi: true, ...M([2048, 2048], [2048, 1024], [1024, 512]) },
+  mattoni:    { ph: 'brick_wall_001',       metri: 3.0,  interi: true, ...M([2048, 1024], [2048, 1024], [1024, 512]) },
   intonaco:   { ph: 'painted_plaster_wall', metri: 2.0,  ...M([1024, 512], [1024, 512], [512, 256]) },
   cotto:      { ph: 'patio_tiles',          metri: 2.15, ...M([1024, 1024], [1024, 512], [512, 512]) },
   volta:      { ph: 'red_bricks_04',        metri: 2.5,  ...M([1024, 512], [1024, 512], [512, 256]) },

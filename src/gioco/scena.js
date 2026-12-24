@@ -68,13 +68,14 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
   // finché la fotografia della stanza non arriva, un chiarore caldo dall'alto
   const riserva = new THREE.HemisphereLight(0xffd9b0, 0x1c120c, 0.35);
   scena.add(riserva);
-  magazzino.ambiente().then((t) => {
+  const accendiAmbiente = () => magazzino.ambiente().then((t) => {
     if (!t) return;
     scena.environment = t;
     scena.environmentIntensity = 0.3;
     scena.environmentRotation.y = 0.6; // il camino della fotografia dalla parte del forno
     riserva.intensity = 0.06;
   });
+  accendiAmbiente();
 
   // ------------------------------------------------------------ materiali
   const S = (nome, opz) => magazzino.superficie(nome, opz);
@@ -677,6 +678,12 @@ export function creaScena(renderer, magazzino, { ombre = 1024 } = {}) {
 
   return {
     scena, materiali: M, aggiorna, alleggerisci, luceFuoco: fuoco.luce, lampada, fuoco,
+    /** Dopo che la scheda grafica è stata persa e ridata: la luce d'ambiente va rifatta. */
+    riaccendi() {
+      scena.environment = null;
+      riserva.intensity = 0.35;
+      return accendiAmbiente();
+    },
     pentola, mestolo, ciotole, preparaCiotole, pala, campanello, faro,
     lavagna: { tela: telaLavagna, trama: tramaLavagna },
     ombra,
