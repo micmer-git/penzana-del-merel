@@ -8,9 +8,9 @@
 import * as THREE from 'three';
 import { clone as clonaConOssa } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
-  manoInCamera, fuocale, creaPizzico, aggiornaPizzico, FiltroEuro, manoDiRiserva, OSSA,
+  manoInCamera, fuocale, creaPizzico, aggiornaPizzico, FiltroEuro, manoDiRiserva, OSSA, PIZZICO,
 } from './mani-geometria.js';
-import { Scheletro, latoDaGiunti } from './mani-ossa.js';
+import { Scheletro, FiltroRotazione, latoDaGiunti, telaioDaGiunti, piegaDita } from './mani-ossa.js';
 import { BANCO_Y } from './logica.js';
 
 /** Campo orizzontale della fotocamera principale di un telefono, in video. */
@@ -28,9 +28,24 @@ const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _occhi = new THREE.Vector3();
-/** Le giunture che non si piegano (polso e nocche): se affondano loro, sale tutta la mano. */
-const PALMO = [0, 1, 5, 9, 13, 17];
+const _P = new THREE.Quaternion();
+const _Q = new THREE.Quaternion();
+const _ancoraL = new THREE.Vector3();
+const _ancoraW = new THREE.Vector3();
+const _dorso = new THREE.Vector3();
 const PUNTE = [4, 8, 12, 16, 20];
+/**
+ * Quanto è grossa la mano a ogni giuntura (metri): il polso, le nocche, le falangi,
+ * le punte. Niente di questo scende sotto quello che c'è: se serve, sale tutta la mano.
+ */
+const GROSSA = Float32Array.from({ length: 21 }, (_, k) => (k === 0 ? 0.017 : k === 1 ? 0.006 : k % 4 === 1 ? 0.011 : k % 4 === 0 ? 0.0062 : 0.0078));
+/** In quanto tempo la posa disegnata raggiunge quella letta dal sensore (secondi). */
+const TEMPI = { chiusura: 0.05, pugno: 0.12, piatta: 0.08, largo: 0.08, presa: 0.07 };
+const limita = (v, a, b) => Math.min(b, Math.max(a, v));
+const scalino = (a, b, x) => {
+  const t = limita((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 
 class Mano {
   constructor() {
@@ -38,9 +53,36 @@ class Mano {
     this.palmo = new THREE.Vector3();
     this.pizzico = new THREE.Vector3();
     this.velocita = new THREE.Vector3();
+    /** Le 21 giunture della posa disegnata, prima che il suolo la tenga su. */
     this.giunti = new Float32Array(63);
-    /** Le giunture come si disegnano: quelle vere, fermate da quello che c'è sotto. */
+    /** Le giunture come si disegnano: la posa pulita, messa dov'è la mano e tenuta su da quello che c'è sotto. */
     this.visti = new Float32Array(63);
+    /** Le giunture come le dà il sensore, lisciate: servono solo finché il modello con la pelle non è arrivato. */
+    this._grezzi = new Float32Array(63);
+    /**
+     * Cosa stringe la mano. La scrive la partita a ogni fotogramma (o null):
+     *  · { tipo: 'manico', punto, asse, raggio } — la mano si disegna chiusa a pugno
+     *    SUL manico: `punto` (Vector3, mondo) è il punto dell'asse dove si stringe,
+     *    `asse` (Vector3 unitario, mondo) va dalla presa verso la testa dell'attrezzo;
+     *  · { tipo: 'pezzo', raggio } — pizzico con le punte larghe quanto il pezzo.
+     */
+    this.presa = null;
+    /**
+     * La posa che si disegna, in quattro numeri da 0 a 1: quanto è chiuso il pizzico
+     * (1 quando `pizzicoAttivo`), quanto sono a pugno medio, anulare e mignolo, quanto
+     * la mano è stesa piatta, quanto le punte restano larghe attorno a un pezzo.
+     */
+    this.chiusura = 0;
+    this.pugno = 0;
+    this.piatta = 0;
+    this.largo = 0;
+    this._rapporto = 1; // l'ultimo rapporto pollice–indice / palmo misurato
+    this._piega = 0; // l'ultima piega misurata di medio, anulare e mignolo
+    this._esatta = false; // l'ultima misura veniva da una mano finta o dal puntatore
+    this._kPresa = 0;
+    this._manico = null; // l'ultima presa di tipo manico: serve a staccarsene piano
+    this._filtroQ = new FiltroRotazione();
+    this._scatta = true; // appena tornata in vista: la posa non si rincorre, si mette
     /** Dove sarebbero palmo e pizzico se le cose si lasciassero attraversare. */
     this.palmoVero = new THREE.Vector3();
     this.pizzicoVero = new THREE.Vector3();
@@ -445,7 +487,9 @@ export class Mani {
         const tornata = !mano.visibile;
         if (tornata) {
           mano._filtro.azzera();
+          mano._filtroQ.azzera();
           mano._voto = 0;
+          mano._scatta = true;
         }
         // quale mano è: lo dice la fotocamera, e lo conferma come si chiudono le dita
         mano._voto = Math.max(-6, Math.min(6, mano._voto * 0.92 + (mis.lato || 0) + 0.5 * latoDaGiunti(mis.giunti)));
@@ -454,12 +498,21 @@ export class Mani {
         const dx = p[0] - mis.palmo[0], dy = p[1] - mis.palmo[1], dz = p[2] - mis.palmo[2];
         const morbido = tornata || mis.esatta ? 1 : 0.65;
         for (let k = 0; k < 63; k += 3) {
-          mano.giunti[k] += (mis.giunti[k] + dx - mano.giunti[k]) * morbido;
-          mano.giunti[k + 1] += (mis.giunti[k + 1] + dy - mano.giunti[k + 1]) * morbido;
-          mano.giunti[k + 2] += (mis.giunti[k + 2] + dz - mano.giunti[k + 2]) * morbido;
+          mano._grezzi[k] += (mis.giunti[k] + dx - mano._grezzi[k]) * morbido;
+          mano._grezzi[k + 1] += (mis.giunti[k + 1] + dy - mano._grezzi[k + 1]) * morbido;
+          mano._grezzi[k + 2] += (mis.giunti[k + 2] + dz - mano._grezzi[k + 2]) * morbido;
         }
         mano.palmoVero.set(p[0], p[1], p[2]);
         mano.pizzicoVero.set(mis.pizzico[0] + dx, mis.pizzico[1] + dy, mis.pizzico[2] + dz);
+        // dal sensore si prende poco, e solo quello che regge: com'è girato il palmo…
+        if (telaioDaGiunti(mis.giunti, _q)) {
+          if (mis.esatta) mano._filtroQ.azzera();
+          mano._filtroQ.filtra(_q, Math.min(dtMis, 0.2), mano.velocita.lengthSq() < 0.09);
+        }
+        // …quanto sono vicini pollice e indice, e quanto sono chiuse le altre tre dita
+        mano._rapporto = mis.rapporto;
+        mano._piega = piegaDita(mis.giunti);
+        mano._esatta = !!mis.esatta;
         mano.evento = aggiornaPizzico(mano._stato, mis.rapporto, Math.min(dtMis, 0.2));
         mano.pizzicoAttivo = mano._stato.attivo;
         mano.ultimaVista = t;
@@ -470,32 +523,63 @@ export class Mani {
         mano.velocita.set(0, 0, 0);
       }
 
-      // ---- la mano non passa attraverso le cose: quello che c'è sotto la ferma
+      const vera = mano.visibile ? mano.modelli[mano.lato] : null;
+      const sk = vera ? vera.scheletro : null;
       const gv = mano.giunti, vg = mano.visti;
-      let alza = 0;
+      let liberaL = null; // dove sta, nella mano, il punto che si mette sulla misura
+
+      if (mano.visibile) {
+        // ---- la posa: poche grandezze, lisciate, e mai una giuntura per conto suo
+        const presa = mano.presa;
+        if (presa && presa.tipo === 'manico') mano._manico = presa;
+        // una differenza piccola è tremolio del sensore e si insegue piano; una grande è un gesto e passa subito
+        const verso = (nome, meta) => {
+          const manca = meta - mano[nome];
+          const tempo = TEMPI[nome] * (1 + 3 * Math.max(0, 1 - Math.abs(manca) / 0.3));
+          mano[nome] = mano._scatta ? meta : mano[nome] + manca * (dt > 0 ? 1 - Math.exp(-dt / tempo) : 0);
+        };
+        // le due misure si leggono sulla taratura della mano che si disegna: così torna con quello che si è visto
+        const pugnoMis = sk ? sk.pugnoDaPiega(mano._piega) : limita((mano._piega - 0.06) / 0.4, 0, 1);
+        // (una mano finta non ha dita da leggere: resta rilassata)
+        const stesaMis = sk && !mano._esatta ? sk.stesaDaPiega(mano._piega) : 0;
+        verso('pugno', pugnoMis);
+        // vicino a una superficie, senza niente fra le dita, la mano si stende per premere
+        const sopra = this.suolo ? mano.palmoVero.y - this.suolo(mano.palmoVero.x, mano.palmoVero.z) : 1;
+        verso('piatta', Math.max(stesaMis, (1 - mano.chiusura) * (1 - pugnoMis) * (1 - scalino(0.02, 0.055, sopra))));
+        // il pizzico: chiuso se il gioco lo dà per chiuso; sennò la mano resta aperta, e si chiude
+        // solo nell'ultimo tratto, fra la soglia a cui si riapre e quella a cui prende
+        // (a pugno pollice e indice sono vicini comunque: lì non vuol dire niente)
+        verso('chiusura', mano.pizzicoAttivo ? 1 : (1 - scalino(PIZZICO.chiude, PIZZICO.apre + 0.1, mano._rapporto)) * (1 - mano.pugno));
+        verso('largo', presa && presa.tipo === 'pezzo' ? limita(((presa.raggio || 0) - 0.01) / 0.03, 0, 0.6) : 0);
+        mano._kPresa = mano._scatta ? (presa && presa.tipo === 'manico' ? 1 : 0)
+          : limita(mano._kPresa + (presa && presa.tipo === 'manico' ? 1 : -1) * (dt > 0 ? dt / TEMPI.presa : 0), 0, 1);
+        mano._scatta = false;
+
+        if (sk) {
+          sk.miscela({ piatta: mano.piatta, pizzico: mano.chiusura, largo: mano.largo, chiusa: mano.pugno });
+          sk.cinematica();
+          // a mano aperta sta sul palmo misurato; a pizzico chiuso, le punte stanno sul pizzico misurato
+          liberaL = _ancoraL.copy(sk.palmoLocale).lerp(sk.pizzicoLocale, mano.chiusura);
+          _ancoraW.copy(mano.palmoVero).lerp(mano.pizzicoVero, mano.chiusura);
+          _P.copy(mano._filtroQ.q).multiply(sk._palmoRiposo);
+          sk.giunture(_P, liberaL, _ancoraW, 1, gv);
+        } else for (let k = 0; k < 63; k++) gv[k] = mano._grezzi[k];
+      }
+
+      // ---- la mano non passa attraverso le cose: quello che c'è sotto la tiene su, tutta insieme
+      let serve = 0;
       if (mano.visibile && this.suolo) {
-        for (const k of PALMO) {
-          const serve = this.suolo(gv[k * 3], gv[k * 3 + 2]) + (k === 0 ? 0.017 : 0.011) - gv[k * 3 + 1];
-          if (serve > alza) alza = serve;
+        for (let k = 0; k < 21; k++) {
+          const manca = this.suolo(gv[k * 3], gv[k * 3 + 2]) + GROSSA[k] - gv[k * 3 + 1];
+          if (manca > serve) serve = manca;
         }
       }
-      mano.spinta = alza;
-      // sale in fretta e scende piano: scavalcando l'orlo di una ciotola non fa uno scatto
-      mano.alzata += (alza - mano.alzata) * Math.min(1, dt * (alza > mano.alzata ? 40 : 10) + (dt > 0 ? 0 : 1));
-      if (mano.alzata < alza - 0.03) mano.alzata = alza - 0.03;
+      mano.spinta = serve;
+      // sale subito e scende piano: scavalcando l'orlo di una ciotola non ricade di scatto
+      if (serve >= mano.alzata || !(dt > 0)) mano.alzata = serve;
+      else mano.alzata += (serve - mano.alzata) * Math.min(1, dt * 10);
       for (let k = 0; k < 63; k++) vg[k] = gv[k];
       for (let k = 1; k < 63; k += 3) vg[k] += mano.alzata;
-      if (mano.visibile && this.suolo) {
-        // le dita invece si piegano: ogni falange si appoggia dove trova
-        for (let k = 2; k < 21; k++) {
-          if (k === 5 || k === 9 || k === 13 || k === 17) continue;
-          const giu = this.suolo(vg[k * 3], vg[k * 3 + 2]) + 0.0078;
-          if (vg[k * 3 + 1] < giu) {
-            mano.spinta = Math.max(mano.spinta, giu - vg[k * 3 + 1]);
-            vg[k * 3 + 1] = giu;
-          }
-        }
-      }
       mano.palmo.copy(mano.palmoVero);
       mano.palmo.y += mano.alzata;
       mano.pizzico.copy(mano.pizzicoVero);
@@ -513,12 +597,27 @@ export class Mani {
 
       // disegno
       const g = mano.visti;
-      const vera = mano.visibile ? mano.modelli[mano.lato] : null;
       for (const [lato, m] of Object.entries(mano.modelli)) if (m) m.radice.visible = !!vera && lato === mano.lato;
       mano.manica.visible = this.ombre[i].visible = mano.visibile;
       if (!mano.visibile) return;
-      if (vera) vera.scheletro.posa(g);
-      else {
+      if (sk) {
+        _ancoraW.y += mano.alzata;
+        const k = mano._kPresa * mano._kPresa * (3 - 2 * mano._kPresa);
+        if (k > 0.001 && mano._manico) {
+          // stringe un attrezzo: la mano si disegna sul manico, chiusa attorno, e non dove la vede il sensore
+          const manico = mano._manico, sottile = sk.sottile(manico.raggio ?? sk.manico.raggio), sul = sk.manicoPer(sottile);
+          // dov'è il centro della presa finché la mano è libera
+          _a.copy(sul.centro).sub(liberaL).applyQuaternion(_P).add(_ancoraW);
+          sk.miscela({ piatta: mano.piatta, pizzico: mano.chiusura, largo: mano.largo, chiusa: mano.pugno, pugno: k, sottile });
+          sk.cinematica();
+          // il dorso in su e in fuori: è la presa di chi spinge un'asta davanti a sé
+          _dorso.set(mano.lato === 'sinistra' ? -0.65 : 0.65, 0.75, 0);
+          _P.slerp(sk.rotazioneSulManico(manico.asse, _dorso, _Q, sottile), k);
+          _a.lerp(manico.punto, k);
+          sk.giunture(_P, sul.centro, _a, 1, g);
+          sk.applica(_P, sul.centro, _a, 1);
+        } else sk.applica(_P, liberaL, _ancoraW, 1);
+      } else {
         for (let k = 0; k < 21; k++) {
           _m.makeTranslation(g[k * 3], g[k * 3 + 1], g[k * 3 + 2]);
           if (k === 0) _m.scale(_s.set(1.5, 1.5, 1.5));
